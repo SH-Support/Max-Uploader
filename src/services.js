@@ -4,18 +4,18 @@ import { storeFileFromPath } from "./storage.js";
 import { codesDb, filesDb } from "./db.js";
 import { generateEightDigitCode, hashPassword, verifyPassword, makeToken, tokenDigest, safeEqual } from "./security.js";
 
-export async function registerFile({ ownerTelegramId, originalName, mimeType = null, sizeBytes, telegramFileId = null, telegramFileUniqueId = null, diskPath, password }) {
-  if (!diskPath) throw new Error("A temporary file is required before registering a file");
-  const stored = await storeFileFromPath(diskPath, { mimeType });
-  if (Number(stored.sizeBytes) !== Number(sizeBytes)) throw new Error("Uploaded file size does not match the Telegram metadata");
+export async function registerFile({ ownerTelegramId, originalName, mimeType = null, sizeBytes, telegramFileId = null, telegramFileUniqueId = null, telegramFileType = "document", diskPath = null, password }) {
+  if (!telegramFileId && !diskPath) throw new Error("A Telegram file ID or a temporary file is required");
+  const stored = diskPath ? await storeFileFromPath(diskPath, { mimeType }) : { storageId: null, objectKey: null, sha256: null, sizeBytes: Number(sizeBytes || 0) };
+  if (Number(stored.sizeBytes) !== Number(sizeBytes || 0)) throw new Error("Uploaded file size does not match the Telegram metadata");
   const id = randomUUID();
   const legacyDiskPath = stored.storageId ? null : diskPath;
   await filesDb.query(
     `INSERT INTO files
-     (id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_unique_id,
+     (id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_unique_id, telegram_file_type,
       disk_path, storage_id, object_key, sha256, storage_status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'stored')`,
-    [id, ownerTelegramId, originalName, mimeType, sizeBytes, telegramFileId, telegramFileUniqueId,
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'stored')`,
+    [id, ownerTelegramId, originalName, mimeType, sizeBytes, telegramFileId, telegramFileUniqueId, telegramFileType,
       legacyDiskPath, stored.storageId, stored.objectKey, stored.sha256]
   );
 
@@ -109,7 +109,7 @@ export async function getDownloadBundleRecord(code, password = null) {
   );
   if (!increment.rowCount) return null;
   const files = await filesDb.query(
-    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path, storage_id, object_key, sha256 FROM files WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL",
+    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_type, disk_path, storage_id, object_key, sha256 FROM files WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL",
     [bundle.file_ids]
   );
   if (files.rowCount !== bundle.file_ids.length) return null;
