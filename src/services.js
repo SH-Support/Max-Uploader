@@ -80,15 +80,17 @@ export async function getDownloadRecord(code, password) {
 
 export async function listUserFiles(ownerTelegramId, limit = 10) {
   const result = await filesDb.query(
-    `SELECT f.id, f.original_name, f.size_bytes, f.created_at, c.code, c.active, c.download_count
-     FROM files f LEFT JOIN LATERAL (
-       SELECT code, active, download_count FROM codes_lookup_placeholder WHERE file_id = f.id ORDER BY created_at DESC LIMIT 1
-     ) c ON TRUE
-     WHERE f.owner_telegram_id = $1 AND f.deleted_at IS NULL
-     ORDER BY f.created_at DESC LIMIT $2`.replace("codes_lookup_placeholder", "files"),
+    "SELECT id, original_name, size_bytes, created_at FROM files WHERE owner_telegram_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT $2",
     [ownerTelegramId, limit]
   );
-  return result.rows;
+  if (!result.rows.length) return [];
+  const ids = result.rows.map((row) => row.id);
+  const codes = await codesDb.query(
+    "SELECT DISTINCT ON (file_id) file_id, code, active, download_count FROM download_codes WHERE file_id = ANY($1::uuid[]) ORDER BY file_id, created_at DESC",
+    [ids]
+  );
+  const byFile = new Map(codes.rows.map((row) => [row.file_id, row]));
+  return result.rows.map((row) => ({ ...row, ...(byFile.get(row.id) || {}) }));
 }
 
 export async function deleteUserFile(ownerTelegramId, code) {
