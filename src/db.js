@@ -19,7 +19,7 @@ export async function initializeDatabases() {
       id BIGSERIAL PRIMARY KEY,
       code CHAR(8) NOT NULL UNIQUE,
       file_id UUID NOT NULL,
-      password_hash TEXT NOT NULL,
+      password_hash TEXT,
       active BOOLEAN NOT NULL DEFAULT TRUE,
       expires_at TIMESTAMPTZ,
       max_downloads BIGINT,
@@ -79,6 +79,7 @@ export async function initializeDatabases() {
     CREATE INDEX IF NOT EXISTS download_events_time_idx ON download_events (downloaded_at DESC);
   `);
   await filesDb.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ");
+  await codesDb.query("ALTER TABLE download_codes ALTER COLUMN password_hash DROP NOT NULL");
 }
 
 export async function closeDatabases() {
