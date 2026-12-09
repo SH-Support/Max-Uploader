@@ -4,7 +4,7 @@ import rateLimit from "express-rate-limit";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { getDownloadRecord, consumeUploadSession, registerFile, getPublicBaseUrl } from "./services.js";
+import { getDownloadRecord, consumeUploadSession, registerFile, getPublicBaseUrl, isUploadSessionValid } from "./services.js";
 import { generateFilePassword } from "./security.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
@@ -37,7 +37,8 @@ export function createDownloadServer() {
 
   app.get("/health", (_req, res) => res.status(200).json({ ok: true, service: "max-uploader" }));
 
-  app.get("/upload/:token", (req, res) => {
+  app.get("/upload/:token", async (req, res) => {
+    if (!(await isUploadSessionValid(req.params.token))) return res.status(410).send("لینک آپلود منقضی یا استفاده شده است.");
     res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>آپلود فایل</title>
     <body style="font-family:Tahoma,sans-serif;max-width:520px;margin:10vh auto;padding:24px;background:#101827;color:#f8fafc">
     <h2>📤 آپلود فایل تا ۵ گیگابایت</h2><p>این لینک یک‌بارمصرف است و تا ۳۰ دقیقه اعتبار دارد.</p>
@@ -46,7 +47,8 @@ export function createDownloadServer() {
     <button style="padding:12px 24px">شروع آپلود</button></form></body></html>`);
   });
 
-  app.post("/upload/:token", uploadLimiter, (req, res, next) => {
+  app.post("/upload/:token", uploadLimiter, async (req, res, next) => {
+    if (!(await isUploadSessionValid(req.params.token))) return res.status(410).send("لینک آپلود منقضی یا استفاده شده است.");
     upload.single("file")(req, res, async (error) => {
       if (error) return next(error);
       if (!req.file) return res.status(400).send("فایلی انتخاب نشده است.");
