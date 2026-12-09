@@ -57,6 +57,7 @@ export async function initializeDatabases() {
       role TEXT NOT NULL DEFAULT 'owner',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE UNIQUE INDEX IF NOT EXISTS admins_single_owner_idx ON admins (role) WHERE role = 'owner';
     CREATE TABLE IF NOT EXISTS user_subscriptions (
       telegram_id BIGINT PRIMARY KEY,
       plan TEXT NOT NULL DEFAULT 'premium',
