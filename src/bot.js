@@ -1,17 +1,18 @@
-import { Bot, InlineKeyboard, Keyboard } from "grammy";
+import { Bot, InlineKeyboard, InputFile, Keyboard } from "grammy";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel } from "./services.js";
+import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
-const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 5 * 1024 ** 3 : 20 * 1024 * 1024;
+const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 : 20 * 1024 * 1024;
 const pendingUploads = new Map();
 const pendingJoinSetup = new Map();
+const filePicker = new Map();
 
 function formatBytes(bytes) {
   const value = Number(bytes || 0);
@@ -46,7 +47,7 @@ export function createBot(token) {
     if (ctx.chat.type !== "private") return ctx.reply("برای امنیت، لطفاً ربات را در گفت‌وگوی خصوصی باز کنید.");
     const keyboard = new Keyboard()
       .text("📤 آپلود فایل").text("📁 فایل‌های من").row()
-      .text("🔗 لینک‌های من").text("🔎 جستجوی فایل").row()
+      .text("📊 آمار من").text("💎 حساب ویژه").row()
       .text("📊 آمار من").text("💎 حساب ویژه").row()
       .text("⚙️ تنظیمات").text("💬 پشتیبانی");
     if (await isAdmin(ctx.from.id)) keyboard.row().text("🛠 مدیریت ربات");
@@ -171,15 +172,39 @@ export function createBot(token) {
   });
 
   bot.hears("📤 آپلود فایل", async (ctx) => {
-    const token = await createUploadSession(ctx.from.id);
-    const base = await getPublicBaseUrl();
-    if (!base) return ctx.reply("دامنه سرویس هنوز فعال نیست. ابتدا دامنه عمومی Railway را فعال کنید.");
-    await ctx.reply(`لینک یک‌بارمصرف آپلود (۳۰ دقیقه اعتبار):\n${base}/upload/${token}`);
+    await ctx.reply("📤 فایل موردنظر را همین‌جا در چت ربات ارسال کنید. پس از دریافت، روش رمزگذاری را با دکمه انتخاب می‌کنید.");
   });
   bot.hears("📁 فایل‌های من", async (ctx) => {
     const rows = await listUserFiles(ctx.from.id, 10);
     if (!rows.length) return ctx.reply("هنوز فایلی ثبت نکرده‌اید.");
-    await ctx.reply(rows.map((row) => `• ${row.original_name}\nکد: ${row.code ?? "—"} | حجم: ${formatBytes(row.size_bytes)} | دانلود: ${row.download_count ?? 0}`).join("\n\n"));
+    filePicker.set(ctx.from.id, rows.map(row => row.id));
+    const k = new Keyboard();
+    rows.forEach((row, index) => k.text(`📥 دریافت ${index + 1}`).row());
+    k.text("🏠 منوی اصلی").resized().persistent();
+    const lines = rows.map((row, index) => `${index + 1}. ${row.original_name} — ${formatBytes(row.size_bytes)}`);
+    await ctx.reply(`📁 فایل‌های شما\n\n${lines.join("\n")}\n\nبرای دریافت، دکمه شماره فایل را بزنید:`, { reply_markup: k });
+  });
+  bot.hears(/^📥 دریافت (\\d+)$/, async (ctx) => {
+    const index = Number(ctx.match[1]) - 1;
+    const ids = filePicker.get(ctx.from.id) || [];
+    const fileId = ids[index];
+    if (!fileId) return ctx.reply("فهرست فایل‌ها منقضی شده است؛ دوباره «فایل‌های من» را باز کنید.");
+    const file = await getOwnedFile(ctx.from.id, fileId);
+    if (!file) return ctx.reply("این فایل دیگر در دسترس نیست.");
+    try {
+      await ctx.reply("⏳ در حال آماده‌سازی فایل در تلگرام...");
+      if (file.telegram_file_id) {
+        await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
+      } else if (file.disk_path) {
+        await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+      } else {
+        return ctx.reply("نسخه قابل دریافت این فایل پیدا نشد.");
+      }
+      await ctx.reply("✅ فایل در همین گفت‌وگوی تلگرام ارسال شد.");
+    } catch (error) {
+      console.error("[telegram-file-delivery]", error);
+      await ctx.reply("❌ ارسال فایل در تلگرام ناموفق بود. ممکن است حجم فایل از محدودیت ارسال Bot API بیشتر باشد.");
+    }
   });
   bot.hears("📊 آمار من", async (ctx) => {
     const s = await getUserStats(ctx.from.id);
@@ -375,7 +400,7 @@ export function createBot(token) {
       const link = base ? `${base}/d/${saved.code}` : `کد: ${saved.code} (دامنه هنوز تنظیم نشده)`;
       pendingUploads.delete(ctx.from.id);
       const k = new Keyboard().text("📤 آپلود فایل").text("📁 فایل‌های من").row().text("🏠 منوی اصلی").resized().persistent();
-      await ctx.reply(`✅ فایل ذخیره شد\n\n📄 ${pending.originalName}\n📦 ${formatBytes(pending.size)}\n🔢 کد: ${saved.code}\n🔐 رمز: ${password || "بدون رمز"}\n🔗 ${link}`, { reply_markup: k });
+      await ctx.reply(`✅ فایل در ربات ذخیره شد\n\n📄 ${pending.originalName}\n📦 ${formatBytes(pending.size)}\n🔐 رمز: ${password || "بدون رمز"}\n\nبرای دریافت فایل از دکمه «📁 فایل‌های من» استفاده کنید.`, { reply_markup: k });
     } catch (error) {
       console.error("[register-upload]", error);
       await ctx.reply("❌ ثبت فایل ناموفق بود. فایل موقت در فضای ذخیره‌سازی باقی مانده؛ با مدیر تماس بگیرید.");
