@@ -27,6 +27,7 @@ export function createBot(token) {
     const keyboard = new InlineKeyboard()
       .text("📤 آپلود از دستگاه", "new_upload").row()
       .text("📁 فایل‌های من", "my_files");
+    if (await isAdmin(ctx.from.id)) keyboard.row().text("🛠 مدیریت ربات", "admin_menu");
     await ctx.reply("👋 به Max Uploader خوش آمدید.\n\nفایل را همین‌جا ارسال کنید یا برای فایل‌های حجیم از گزینه آپلود مستقیم استفاده کنید.", { reply_markup: keyboard });
   });
 
