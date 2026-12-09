@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/index.js",
     "restore": "node src/restore-cli.js",
-    "check": "node --check src/index.js && node --check src/bot.js && node --check src/server.js && node --check src/db.js && node --check src/security.js && node --check src/services.js && node --check src/backup.js",
+    "check": "node --check src/index.js && node --check src/bot.js && node --check src/server.js && node --check src/db.js && node --check src/security.js && node --check src/services.js && node --check src/backup.js && node --check src/restore-cli.js",
     "test": "node --test"
   },
   "dependencies": {
