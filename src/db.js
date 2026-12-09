@@ -31,9 +31,8 @@ export async function initializeDatabases() {
   `);
 
   await filesDb.query(`
-    CREATE EXTENSION IF NOT EXISTS pgcrypto;
     CREATE TABLE IF NOT EXISTS files (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      id UUID PRIMARY KEY,
       owner_telegram_id BIGINT NOT NULL,
       original_name TEXT NOT NULL,
       mime_type TEXT,
@@ -71,6 +70,7 @@ export async function initializeDatabases() {
     );
     CREATE INDEX IF NOT EXISTS download_events_time_idx ON download_events (downloaded_at DESC);
   `);
+  await filesDb.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ");
 }
 
 export async function closeDatabases() {
