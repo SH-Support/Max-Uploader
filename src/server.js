@@ -44,9 +44,26 @@ export function createDownloadServer() {
     res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>آپلود فایل</title>
     <body style="font-family:Tahoma,sans-serif;max-width:520px;margin:10vh auto;padding:24px;background:#101827;color:#f8fafc">
     <h2>📤 آپلود فایل تا ۵ گیگابایت</h2><p>این لینک یک‌بارمصرف است و تا ۳۰ دقیقه اعتبار دارد.</p>
-    <form method="post" enctype="multipart/form-data" action="/upload/${encodeURIComponent(req.params.token)}">
+    <form id="uploadForm" method="post" enctype="multipart/form-data" action="/upload/${encodeURIComponent(req.params.token)}">
     <input type="file" name="file" required style="display:block;margin:24px 0">
-    <button style="padding:12px 24px">شروع آپلود</button></form></body></html>`);
+    <button id="submitButton" style="padding:12px 24px">شروع آپلود</button></form>
+    <p id="status"></p><progress id="progress" value="0" max="100" style="width:100%;display:none"></progress>
+    <script>
+    const form=document.getElementById("uploadForm");
+    const button=document.getElementById("submitButton");
+    const progress=document.getElementById("progress");
+    const status=document.getElementById("status");
+    form.addEventListener("submit",event=>{
+      event.preventDefault();
+      if(!form.file.files.length)return;
+      button.disabled=true;progress.style.display="block";status.textContent="در حال ارسال فایل...";
+      const xhr=new XMLHttpRequest();xhr.open("POST",form.action);
+      xhr.upload.onprogress=e=>{if(e.lengthComputable){progress.value=Math.round(e.loaded/e.total*100);status.textContent="در حال آپلود: "+progress.value+"%";}};
+      xhr.onload=()=>{document.open();document.write(xhr.responseText);document.close();};
+      xhr.onerror=()=>{button.disabled=false;status.textContent="ارتباط قطع شد. برای تلاش دوباره یک لینک آپلود جدید از ربات بگیرید.";};
+      xhr.send(new FormData(form));
+    });
+    </script></body></html>`);
   });
 
   app.post("/upload/:token", uploadLimiter, async (req, res, next) => {
