@@ -59,7 +59,68 @@ export async function consumeUploadSession(token) {
   return result.rows[0]?.owner_telegram_id ?? null;
 }
 
+export async function registerDownloadBundle(fileCodes, password = null) {
+  if (!Array.isArray(fileCodes) || fileCodes.length < 1) throw new Error("A bundle must contain at least one file");
+  const records = await codesDb.query(
+    "SELECT file_id FROM download_codes WHERE code = ANY($1::char(8)[]) AND active = TRUE",
+    [fileCodes.map(String)]
+  );
+  if (records.rowCount !== fileCodes.length) throw new Error("One or more files are not registered");
+  const fileIds = records.rows.map((row) => row.file_id);
+  const passwordHash = password ? await hashPassword(password) : null;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const code = generateEightDigitCode();
+    try {
+      await codesDb.query(
+        "INSERT INTO download_bundles (code, file_ids, password_hash) VALUES ($1,$2,$3)",
+        [code, fileIds, passwordHash]
+      );
+      return { code };
+    } catch (error) {
+      if (error.code !== "23505") throw error;
+    }
+  }
+  throw new Error("Unable to allocate a unique 8-digit bundle code");
+}
+
+export async function getDownloadBundleRecord(code, password = null) {
+  const result = await codesDb.query(
+    "SELECT id, file_ids, password_hash, expires_at, max_downloads, download_count FROM download_bundles WHERE code = $1 AND active = TRUE",
+    [String(code)]
+  );
+  const bundle = result.rows[0];
+  if (!bundle) return null;
+  if (bundle.expires_at && new Date(bundle.expires_at) <= new Date()) return null;
+  if (bundle.max_downloads !== null && Number(bundle.download_count) >= Number(bundle.max_downloads)) return null;
+  if (bundle.password_hash && !(await verifyPassword(password, bundle.password_hash))) return null;
+  const increment = await codesDb.query(
+    "UPDATE download_bundles SET download_count = download_count + 1 WHERE id = $1 AND active = TRUE AND (max_downloads IS NULL OR download_count < max_downloads) RETURNING code",
+    [bundle.id]
+  );
+  if (!increment.rowCount) return null;
+  const files = await filesDb.query(
+    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path FROM files WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL",
+    [bundle.file_ids]
+  );
+  if (files.rowCount !== bundle.file_ids.length) return null;
+  for (const file of files.rows) {
+    await filesDb.query("INSERT INTO download_events (file_id, code) VALUES ($1,$2)", [file.id, increment.rows[0].code]);
+  }
+  const byId = new Map(files.rows.map((file) => [file.id, file]));
+  return bundle.file_ids.map((id) => byId.get(id));
+}
+
 export async function getDownloadCodeInfo(code) {
+  const bundle = await codesDb.query(
+    "SELECT password_hash, expires_at, max_downloads, download_count FROM download_bundles WHERE code = $1 AND active = TRUE",
+    [String(code)]
+  );
+  const bundleRecord = bundle.rows[0];
+  if (bundleRecord) {
+    if (bundleRecord.expires_at && new Date(bundleRecord.expires_at) <= new Date()) return null;
+    if (bundleRecord.max_downloads !== null && Number(bundleRecord.download_count) >= Number(bundleRecord.max_downloads)) return null;
+    return { requiresPassword: Boolean(bundleRecord.password_hash), isBundle: true };
+  }
   const result = await codesDb.query(
     "SELECT password_hash, expires_at, max_downloads, download_count FROM download_codes WHERE code = $1 AND active = TRUE",
     [String(code)]
