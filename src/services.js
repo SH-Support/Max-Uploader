@@ -202,7 +202,7 @@ export async function deleteUserFile(ownerTelegramId, code) {
   );
   if (!owned.rowCount) return false;
   await codesDb.query("UPDATE download_codes SET active = FALSE WHERE file_id = $1", [fileId]);
-  return owned.rows[0].disk_path;
+  return { diskPath: owned.rows[0].disk_path };
 }
 
 export async function isAdmin(telegramId) {
