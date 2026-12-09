@@ -19,7 +19,7 @@ const upload = multer({
     },
     filename: (_req, _file, cb) => cb(null, `${randomUUID()}.upload`)
   }),
-  limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 1 }
+  limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 2 }
 });
 
 function escapeHtml(value) {
@@ -90,7 +90,7 @@ export function createDownloadServer() {
         const downloadLink = base ? `${base}/d/${saved.code}` : "دامنه عمومی تنظیم نشده است";
         res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <body style="font-family:Tahoma,sans-serif;max-width:520px;margin:10vh auto;padding:24px"><h2>✅ آپلود کامل شد</h2>
-        <p>کد: <b>${saved.code}</b></p><p>رمز: <b>${escapeHtml(password)}</b></p><p>لینک: <a href="${escapeHtml(downloadLink)}">${escapeHtml(downloadLink)}</a></p><p>این اطلاعات را ذخیره کنید؛ رمز دوباره نمایش داده نمی‌شود.</p></body></html>`);
+        <p>کد: <b>${saved.code}</b></p><p>رمز: <b>${password ? escapeHtml(password) : "بدون رمز"}</b></p><p>لینک: <a href="${escapeHtml(downloadLink)}">${escapeHtml(downloadLink)}</a></p><p>این اطلاعات را ذخیره کنید؛ رمز دوباره نمایش داده نمی‌شود.</p></body></html>`);
       } catch (caught) {
         await fs.unlink(req.file.path).catch(() => {});
         next(caught);
@@ -103,7 +103,7 @@ export function createDownloadServer() {
     res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>دریافت فایل</title><body style="font-family:Tahoma,sans-serif;max-width:440px;margin:12vh auto;padding:24px">
     <h2>🔐 دریافت فایل</h2><p>رمز اختصاصی فایل را وارد کنید.</p>
-    <form method="post" action="/d/${req.params.code}"><input name="password" type="password" required autocomplete="current-password" placeholder="رمز فایل" style="box-sizing:border-box;width:100%;padding:12px;margin:12px 0">
+    <form method="post" action="/d/${req.params.code}"><input name="password" type="password" autocomplete="current-password" placeholder="رمز فایل" style="box-sizing:border-box;width:100%;padding:12px;margin:12px 0">
     <button style="padding:12px 22px">بررسی و دانلود</button></form></body></html>`);
   });
 
