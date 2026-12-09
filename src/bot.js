@@ -11,6 +11,7 @@ import { runBackup } from "./backup.js";
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
 const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 5 * 1024 ** 3 : 20 * 1024 * 1024;
 const pendingUploads = new Map();
+const pendingJoinSetup = new Map();
 
 function formatBytes(bytes) {
   const value = Number(bytes || 0);
@@ -79,34 +80,94 @@ export function createBot(token) {
     await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}`, { reply_markup: keyboard });
   });
 
-  bot.command("setjoin", async (ctx) => {
-    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    const channel = ctx.match.trim();
-    if (!channel) return ctx.reply("فرمت: /setjoin @ChannelUsername\nربات باید در کانال ادمین باشد.");
-    await setJoinChannel(channel);
-    await ctx.reply(`✅ عضویت اجباری روی ${channel} تنظیم شد. ربات باید در کانال دسترسی مدیر داشته باشد.`);
-  });
-  bot.command("disablejoin", async (ctx) => {
-    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    await setJoinChannel(null);
-    await ctx.reply("✅ عضویت اجباری غیرفعال شد.");
-  });
-  bot.command("joinstatus", async (ctx) => {
-    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    const { channel } = await getJoinSettings();
-    await ctx.reply(channel ? `کانال عضویت اجباری: ${channel}` : "عضویت اجباری غیرفعال است.");
-  });
-  bot.hears("🔄 بررسی عضویت", async (ctx) => {
-    const { channel } = await getJoinSettings();
-    if (!channel) return ctx.reply("عضویت اجباری فعال نیست.");
-    if (await isMember(ctx, channel)) return ctx.reply("✅ عضویت شما تأیید شد. /start را بزنید.");
-    await ctx.reply("❌ هنوز عضویت شما در کانال تأیید نشده است.");
-  });
   bot.hears("⚙️ تنظیمات ربات", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     const { channel } = await getJoinSettings();
-    const k = new Keyboard().text("🏠 منوی اصلی").resized().persistent();
-    await ctx.reply(`⚙️ تنظیمات ربات\nکانال عضویت اجباری: ${channel || "خاموش"}\n\n/setjoin @Channel برای فعال‌سازی یا تغییر\n/disablejoin برای غیرفعال‌سازی\n/joinstatus برای مشاهده وضعیت\n\nنکته: ربات باید در کانال ادمین باشد.`, { reply_markup: k });
+    const k = new Keyboard()
+      .text("📨 انتخاب کانال عضویت").row()
+      .text("🔕 غیرفعال‌سازی عضویت").row()
+      .text("🔄 مشاهده وضعیت").row()
+      .text("🏠 منوی اصلی").resized().persistent();
+    await ctx.reply(`⚙️ تنظیمات ربات
+
+کانال عضویت اجباری: ${channel || "خاموش"}
+
+برای تنظیم کانال، دکمه «انتخاب کانال عضویت» را بزنید. نیازی به تایپ آیدی یا دستور نیست.`, { reply_markup: k });
+  });
+
+  bot.hears("📨 انتخاب کانال عضویت", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    pendingJoinSetup.set(ctx.from.id, { stage: "await_channel" });
+    const k = new Keyboard().text("❌ لغو تنظیم کانال").resized().persistent();
+    await ctx.reply("برای انتخاب کانال، یک پیام یا پست را از همان کانال برای ربات فوروارد کنید. سپس ربات دسترسی مدیریتی خود را بررسی می‌کند.", { reply_markup: k });
+  });
+
+  bot.hears("❌ لغو تنظیم کانال", async (ctx) => {
+    pendingJoinSetup.delete(ctx.from.id);
+    await ctx.reply("تنظیم کانال لغو شد.");
+  });
+
+  bot.hears("🔕 غیرفعال‌سازی عضویت", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    await setJoinChannel(null);
+    pendingJoinSetup.delete(ctx.from.id);
+    const k = new Keyboard().text("📨 انتخاب کانال عضویت").row().text("🏠 منوی اصلی").resized().persistent();
+    await ctx.reply("✅ عضویت اجباری غیرفعال شد.", { reply_markup: k });
+  });
+
+  bot.hears("🔄 مشاهده وضعیت", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const { channel } = await getJoinSettings();
+    await ctx.reply(channel ? `✅ عضویت اجباری فعال است.\\nکانال: ${channel}` : "🔕 عضویت اجباری خاموش است.");
+  });
+
+  bot.hears("✅ تأیید کانال", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const pending = pendingJoinSetup.get(ctx.from.id);
+    if (!pending || pending.stage !== "confirm") return ctx.reply("کانالی برای تأیید وجود ندارد.");
+    await setJoinChannel(pending.channel);
+    pendingJoinSetup.delete(ctx.from.id);
+    const k = new Keyboard().text("📨 انتخاب کانال عضویت").row().text("🔕 غیرفعال‌سازی عضویت").row().text("🏠 منوی اصلی").resized().persistent();
+    await ctx.reply(`✅ کانال عضویت اجباری تنظیم شد.\\nکانال: ${pending.label}`, { reply_markup: k });
+  });
+
+  bot.hears("↩️ انتخاب مجدد", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    pendingJoinSetup.set(ctx.from.id, { stage: "await_channel" });
+    await ctx.reply("یک پیام یا پست را از کانال موردنظر فوروارد کنید.");
+  });
+
+  bot.on("message", async (ctx, next) => {
+    const pending = pendingJoinSetup.get(ctx.from.id);
+    if (!pending || pending.stage !== "await_channel") return next();
+    const origin = ctx.message?.forward_origin;
+    if (origin?.type !== "channel" || !origin.chat?.id) {
+      await ctx.reply("❌ پیام فورواردشده از کانال تشخیص داده نشد. لطفاً یک پست را مستقیماً از کانال فوروارد کنید یا تنظیم را لغو کنید.");
+      return;
+    }
+    const channelId = String(origin.chat.id);
+    const label = origin.chat.title || origin.chat.username || channelId;
+    try {
+      const me = await ctx.api.getMe();
+      const botMember = await ctx.api.getChatMember(origin.chat.id, me.id);
+      if (!["administrator", "creator"].includes(botMember.status)) {
+        await ctx.reply("❌ ربات در این کانال ادمین نیست. ابتدا ربات را به کانال اضافه و ادمین کنید، سپس دوباره پیام کانال را فوروارد کنید.");
+        return;
+      }
+      const channelValue = origin.chat.username ? `@${origin.chat.username}` : channelId;
+      pendingJoinSetup.set(ctx.from.id, { stage: "confirm", channel: channelValue, label });
+      const k = new Keyboard().text("✅ تأیید کانال").row().text("↩️ انتخاب مجدد").text("❌ لغو تنظیم کانال").resized().persistent();
+      await ctx.reply(`کانال شناسایی شد:
+
+📢 ${label}
+🆔 ${channelValue}
+🔐 دسترسی ادمین ربات: تأیید شد
+
+برای ذخیره این کانال، دکمه تأیید را بزنید.`, { reply_markup: k });
+    } catch (error) {
+      console.error("[join-channel-validate]", error);
+      await ctx.reply("❌ بررسی دسترسی ربات به کانال انجام نشد. مطمئن شوید ربات عضو و ادمین کانال است.");
+    }
   });
 
   bot.hears("📤 آپلود فایل", async (ctx) => {
