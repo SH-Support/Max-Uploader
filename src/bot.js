@@ -285,7 +285,10 @@ export function createBot(token) {
   });
 
   bot.hears("📤 آپلود فایل", async (ctx) => {
-    await ctx.reply("📤 فایل موردنظر را همین‌جا در چت ربات ارسال کنید. پس از دریافت، روش رمزگذاری را با دکمه انتخاب می‌کنید.");
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    pendingUploads.set(ctx.from.id, { files: [], stage: "collecting" });
+    const keyboard = new Keyboard().text("❌ لغو مجموعه").resized();
+    await ctx.reply("📤 فایل‌ها را یکی‌یکی یا به‌صورت آلبوم ارسال کنید. پس از ارسال همه، دکمه «✅ تأیید فایل‌ها» را بزنید.", { reply_markup: keyboard });
   });
   bot.hears("📁 فایل‌های من", async (ctx) => {
     const rows = await listUserFiles(ctx.from.id, 10);
@@ -297,30 +300,23 @@ export function createBot(token) {
     const lines = rows.map((row, index) => `${index + 1}. ${row.original_name} — ${formatBytes(row.size_bytes)}`);
     await ctx.reply(`📁 فایل‌های شما\n\n${lines.join("\n")}\n\nبرای دریافت، دکمه شماره فایل را بزنید:`, { reply_markup: k });
   });
-  bot.hears(/^📥 دریافت (\\d+)$/, async (ctx) => {
-    const index = Number(ctx.match[1]) - 1;
+  bot.hears(/دریافت\\s*([0-9۰-۹٠-٩]+)/u, async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("برای دریافت فایل، لینک اختصاصی را باز کنید.");
+    const rawNumber = ctx.match[1].replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))).replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+    const index = Number(rawNumber) - 1;
     const ids = filePicker.get(ctx.from.id) || [];
     const fileId = ids[index];
-    if (!fileId) return ctx.reply("فهرست فایل‌ها منقضی شده است؛ دوباره «فایل‌های من» را باز کنید.");
+    if (!fileId) return ctx.reply("فهرست فایل‌ها منقضی شده است؛ دوباره «📁 فایل‌های من» را باز کنید.");
     const file = await getOwnedFile(ctx.from.id, fileId);
     if (!file) return ctx.reply("این فایل دیگر در دسترس نیست.");
     try {
       await ctx.reply("⏳ در حال آماده‌سازی فایل در تلگرام...");
-      let sentFile;
-      if (file.telegram_file_id) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
-      } else if (file.disk_path) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+      if (file.disk_path) {
+        await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+      } else if (file.telegram_file_id) {
+        await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
       } else {
         return ctx.reply("نسخه قابل دریافت این فایل پیدا نشد.");
-      }
-      // Never auto-delete files delivered to an administrator.
-      if (!(await isAdmin(ctx.from.id))) {
-        const deleteAfter = await getAutoDeleteSeconds();
-        if (deleteAfter > 0) {
-          const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sentFile.message_id).catch(() => {}), deleteAfter * 1000);
-          timer.unref?.();
-        }
       }
       await ctx.reply("✅ فایل در همین گفت‌وگوی تلگرام ارسال شد.");
     } catch (error) {
@@ -510,42 +506,110 @@ export function createBot(token) {
     }
   });
 
-  async function finishPendingUpload(ctx, password) {
-    const pending = pendingUploads.get(ctx.from.id);
-    if (!pending) return ctx.reply("فایل در انتظار تنظیم رمز پیدا نشد. دوباره فایل را ارسال کنید.");
-    try {
-      const registered = await registerFile({ ownerTelegramId: ctx.from.id, originalName: pending.originalName, mimeType: pending.mimeType, sizeBytes: pending.size, telegramFileId: pending.telegramFileId, telegramFileUniqueId: pending.telegramFileUniqueId, diskPath: pending.diskPath, password });
-      pendingUploads.delete(ctx.from.id);
-      const username = ctx.me.username;
-      if (!username) throw new Error("Bot username is unavailable; cannot create Telegram deep link");
-      const downloadLink = `https://t.me/${username}?start=d_${registered.code}`;
-      await ctx.reply(`✅ فایل ذخیره شد و لینک دریافت آماده است.\n\n📄 نام فایل: ${pending.originalName}\n📦 حجم: ${formatBytes(pending.size)}\n🔢 کد دریافت: ${registered.code}\n🔐 رمز فایل: ${password || "بدون رمز"}\n\n🔗 لینک دریافت برای ارسال به کاربر:\n${downloadLink}\n\nکاربر با بازکردن لینک، فایل را مستقیماً از ربات دریافت می‌کند.`);
-    } catch (error) {
-      console.error("[register-upload]", error);
-      await ctx.reply("❌ ثبت فایل ناموفق بود. فایل موقت در فضای ذخیره‌سازی باقی مانده؛ با مدیر تماس بگیرید.");
+  async function promptNextFileName(ctx, batch) {
+    if (batch.nameIndex >= batch.files.length) {
+      batch.stage = "password";
+      const keyboard = new Keyboard().text("🔓 بدون رمز").text("🎲 رمز تصادفی").row().text("✍️ رمز دلخواه").resized();
+      return ctx.reply("✅ نام‌گذاری فایل‌ها تمام شد. رمز مشترک برای این مجموعه را انتخاب کنید:", { reply_markup: keyboard });
     }
+    const file = batch.files[batch.nameIndex];
+    const keyboard = new Keyboard().text("استفاده از نام اصلی").resized();
+    return ctx.reply(`📝 نام فایل ${batch.nameIndex + 1} از ${batch.files.length}\nنام فعلی: ${file.originalName}\n\nنام دلخواه را ارسال کنید یا دکمه «استفاده از نام اصلی» را بزنید.`, { reply_markup: keyboard });
+  }
+
+  bot.hears("➕ افزودن فایل", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const batch = pendingUploads.get(ctx.from.id);
+    if (!batch || batch.stage !== "collecting") return ctx.reply("ابتدا «📤 آپلود فایل» را بزنید.");
+    return ctx.reply("فایل بعدی را ارسال کنید. پس از ارسال همه فایل‌ها، «✅ تأیید فایل‌ها» را بزنید.");
+  });
+
+  bot.hears("❌ لغو مجموعه", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const batch = pendingUploads.get(ctx.from.id);
+    if (batch?.files) {
+      for (const file of batch.files) if (!file.registered) await fs.unlink(file.diskPath).catch(() => {});
+    }
+    pendingUploads.delete(ctx.from.id);
+    return ctx.reply("مجموعه آپلود لغو شد.");
+  });
+
+  bot.hears("✅ تأیید فایل‌ها", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const batch = pendingUploads.get(ctx.from.id);
+    if (!batch?.files?.length || batch.stage !== "collecting") return ctx.reply("فایلی برای تأیید وجود ندارد.");
+    batch.stage = "naming";
+    batch.nameIndex = 0;
+    return promptNextFileName(ctx, batch);
+  });
+
+  bot.hears("استفاده از نام اصلی", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const batch = pendingUploads.get(ctx.from.id);
+    if (!batch || batch.stage !== "naming") return ctx.reply("در حال حاضر مرحله نام‌گذاری فعال نیست.");
+    batch.nameIndex += 1;
+    return promptNextFileName(ctx, batch);
+  });
+
+  async function finishPendingUpload(ctx, password) {
+    const batch = pendingUploads.get(ctx.from.id);
+    if (!batch?.files?.length || batch.stage !== "password") return ctx.reply("ابتدا فایل‌ها را ارسال و تأیید کنید.");
+    const username = ctx.me.username;
+    if (!username) return ctx.reply("نام کاربری ربات در دسترس نیست؛ لینک ساخته نشد.");
+    const results = [];
+    for (const file of batch.files) {
+      if (file.registered) {
+        results.push(file.registered);
+        continue;
+      }
+      try {
+        const registered = await registerFile({ ownerTelegramId: ctx.from.id, originalName: file.displayName || file.originalName, mimeType: file.mimeType, sizeBytes: file.size, telegramFileId: file.telegramFileId, telegramFileUniqueId: file.telegramFileUniqueId, diskPath: file.diskPath, password });
+        file.registered = { ...registered, originalName: file.displayName || file.originalName, size: file.size };
+        results.push(file.registered);
+      } catch (error) {
+        console.error("[register-batch-upload]", error);
+        await ctx.reply(`❌ ثبت فایل «${file.displayName || file.originalName}» ناموفق بود. مجموعه حذف نشد؛ دوباره تلاش کنید.`);
+        return;
+      }
+    }
+    pendingUploads.delete(ctx.from.id);
+    const lines = results.map((item, index) => `${index + 1}. ${item.originalName}\n🔢 کد: ${item.code}\n🔗 https://t.me/${username}?start=d_${item.code}`);
+    await ctx.reply(`🎉 مجموعه فایل‌ها با موفقیت ثبت شد.\n📁 تعداد: ${results.length}\n🔐 رمز مشترک: ${password || "بدون رمز"}\n\n${lines.join("\n\n")}\n\nهر لینک فقط فایل مربوط به خودش را ارسال می‌کند.`);
   }
 
   bot.hears("🔓 بدون رمز", async (ctx) => finishPendingUpload(ctx, null));
   bot.hears("🎲 رمز تصادفی", async (ctx) => finishPendingUpload(ctx, generateFilePassword()));
   bot.hears("✍️ رمز دلخواه", async (ctx) => {
-    if (!pendingUploads.has(ctx.from.id)) return ctx.reply("ابتدا فایل را ارسال کنید.");
-    pendingUploads.get(ctx.from.id).awaitingPassword = true;
-    await ctx.reply("رمز دلخواه را در یک پیام خصوصی بفرستید (حداقل ۴ و حداکثر ۱۲۸ نویسه).");
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const batch = pendingUploads.get(ctx.from.id);
+    if (!batch || batch.stage !== "password") return ctx.reply("ابتدا فایل‌ها را تأیید و نام‌گذاری کنید.");
+    batch.awaitingPassword = true;
+    await ctx.reply("رمز مشترک این مجموعه را بفرستید (حداقل ۴ و حداکثر ۱۲۸ نویسه).");
   });
+
   bot.on("message:text", async (ctx, next) => {
+    if (!(await isAdmin(ctx.from.id))) return next();
+    const batch = pendingUploads.get(ctx.from.id);
+    if (batch?.stage === "naming") {
+      const name = ctx.message.text.trim();
+      if (!name || name.length > 180) return ctx.reply("نام فایل باید بین ۱ تا ۱۸۰ نویسه باشد.");
+      batch.files[batch.nameIndex].displayName = name;
+      batch.nameIndex += 1;
+      return promptNextFileName(ctx, batch);
+    }
+    if (batch?.stage === "password" && batch.awaitingPassword) {
+      const password = ctx.message.text;
+      if (password.length < 4 || password.length > 128) return ctx.reply("رمز باید بین ۴ تا ۱۲۸ نویسه باشد. دوباره بفرستید.");
+      batch.awaitingPassword = false;
+      return finishPendingUpload(ctx, password);
+    }
     const downloadCode = pendingDownloadPasswords.get(ctx.from.id);
     if (downloadCode) {
       const completed = await deliverDownload(ctx, downloadCode, ctx.message.text);
       if (completed) pendingDownloadPasswords.delete(ctx.from.id);
       return;
     }
-    const pending = pendingUploads.get(ctx.from.id);
-    if (!pending?.awaitingPassword) return next();
-    const password = ctx.message.text;
-    if (password.length < 4 || password.length > 128) return ctx.reply("رمز باید بین ۴ تا ۱۲۸ نویسه باشد. دوباره بفرستید.");
-    pending.awaitingPassword = false;
-    await finishPendingUpload(ctx, password);
+    return next();
   });
 
   bot.on(["message:document", "message:video", "message:audio", "message:photo"], async (ctx) => {
@@ -583,10 +647,17 @@ export function createBot(token) {
         if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`);
         await pipeline(response.body, createWriteStream(diskPath, { flags: "wx" }));
       }
-      const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? "photo";
-      pendingUploads.set(ctx.from.id, { diskPath, originalName, mimeType: media.mime_type ?? null, size, telegramFileId: media.file_id, telegramFileUniqueId: media.file_unique_id, awaitingPassword: false });
-      const keyboard = new Keyboard().text("🔓 بدون رمز").text("🎲 رمز تصادفی").row().text("✍️ رمز دلخواه").resized().persistent();
-      await ctx.reply(`✅ فایل دریافت شد: ${originalName}\nحجم: ${formatBytes(size)}\n\nحالا نوع رمز فایل را انتخاب کنید:`, { reply_markup: keyboard });
+      const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? `photo-${Date.now()}.jpg`;
+      let batch = pendingUploads.get(ctx.from.id);
+      if (!batch || batch.stage !== "collecting") {
+        batch = { files: [], stage: "collecting" };
+        pendingUploads.set(ctx.from.id, batch);
+      }
+      batch.files.push({ diskPath, originalName, mimeType: media.mime_type ?? null, size, telegramFileId: media.file_id, telegramFileUniqueId: media.file_unique_id });
+      diskPath = null;
+      const keyboard = new Keyboard().text("➕ افزودن فایل").text("✅ تأیید فایل‌ها").row().text("❌ لغو مجموعه").resized();
+      const names = batch.files.map((file, index) => `${index + 1}. ${file.originalName} — ${formatBytes(file.size)}`);
+      await ctx.reply(`✅ فایل به مجموعه اضافه شد.\n\n${names.join("\n")}\n\n📁 تعداد فایل‌ها: ${batch.files.length}\nفایل‌های بعدی را هم بفرستید؛ وقتی تمام شد تأیید کنید.`, { reply_markup: keyboard });
       await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
     } catch (error) {
       if (diskPath) await fs.unlink(diskPath).catch(() => {});
