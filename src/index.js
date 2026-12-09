@@ -6,6 +6,7 @@ import { createBot } from "./bot.js";
 import { initializeDatabases, closeDatabases } from "./db.js";
 import { createDownloadServer } from "./server.js";
 import { runBackup } from "./backup.js";
+import { initializeObjectStorage } from "./storage.js";
 
 const required = ["BOT_TOKEN", "DATABASE_URL", "STORAGE_DATABASE_URL", "APP_SECRET"];
 const missing = required.filter((key) => !process.env[key]);
@@ -15,6 +16,7 @@ const storageDir = path.resolve(process.env.STORAGE_DIR || "/app/storage");
 await fs.mkdir(path.join(storageDir, "uploads"), { recursive: true });
 await fs.mkdir(path.join(storageDir, "backups"), { recursive: true });
 await initializeDatabases();
+await initializeObjectStorage();
 
 const app = createDownloadServer();
 const port = Number(process.env.PORT || 3000);
