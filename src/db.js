@@ -57,6 +57,13 @@ export async function initializeDatabases() {
       role TEXT NOT NULL DEFAULT 'owner',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS user_subscriptions (
+      telegram_id BIGINT PRIMARY KEY,
+      plan TEXT NOT NULL DEFAULT 'premium',
+      expires_at TIMESTAMPTZ NOT NULL,
+      granted_by BIGINT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS app_settings (
       setting_key TEXT PRIMARY KEY,
       setting_value TEXT NOT NULL,
