@@ -50,18 +50,16 @@ export function createDownloadServer() {
   });
 
   app.post("/upload/:token", uploadLimiter, async (req, res, next) => {
+    let ownerTelegramId;
     try {
-      if (!(await isUploadSessionValid(req.params.token))) return res.status(410).send("لینک آپلود منقضی یا استفاده شده است.");
+      ownerTelegramId = await consumeUploadSession(req.params.token);
     } catch (error) { return next(error); }
+    if (!ownerTelegramId) return res.status(410).send("لینک آپلود منقضی یا قبلاً استفاده شده است.");
+
     upload.single("file")(req, res, async (error) => {
       if (error) return next(error);
       if (!req.file) return res.status(400).send("فایلی انتخاب نشده است.");
       try {
-        const ownerTelegramId = await consumeUploadSession(req.params.token);
-        if (!ownerTelegramId) {
-          await fs.unlink(req.file.path).catch(() => {});
-          return res.status(410).send("لینک آپلود منقضی یا قبلاً استفاده شده است.");
-        }
         const password = generateFilePassword();
         const saved = await registerFile({
           ownerTelegramId,
