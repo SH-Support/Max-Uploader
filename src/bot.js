@@ -357,7 +357,7 @@ export function createBot(token) {
       await fs.mkdir(path.join(STORAGE_DIR, "uploads"), { recursive: true });
       const telegramFile = await ctx.api.getFile(media.file_id);
       if (!telegramFile.file_path) throw new Error("Telegram did not return file_path");
-      const fileBase = (process.env.TELEGRAM_FILE_BASE_URL || (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org")).replace(/\\/$/, "");
+      const fileBase = (process.env.TELEGRAM_FILE_BASE_URL || (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org")).replace(/\/$/, "");
       const response = await fetch(`${fileBase}/file/bot${token}/${telegramFile.file_path}`);
       if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`);
       diskPath = path.join(STORAGE_DIR, "uploads", `${randomUUID()}.bin`);
