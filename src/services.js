@@ -98,12 +98,12 @@ export async function deleteUserFile(ownerTelegramId, code) {
   const fileId = codeResult.rows[0]?.file_id;
   if (!fileId) return false;
   const owned = await filesDb.query(
-    "UPDATE files SET deleted_at = NOW() WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL RETURNING id",
+    "UPDATE files SET deleted_at = NOW() WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL RETURNING disk_path",
     [fileId, ownerTelegramId]
   );
   if (!owned.rowCount) return false;
-  await codesDb.query("UPDATE download_codes SET active = FALSE WHERE code = $1", [String(code)]);
-  return true;
+  await codesDb.query("UPDATE download_codes SET active = FALSE WHERE file_id = $1", [fileId]);
+  return owned.rows[0].disk_path;
 }
 
 export async function isAdmin(telegramId) {
