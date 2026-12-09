@@ -66,10 +66,10 @@ export function createBot(token) {
     }
     try {
       let sentFile;
-      if (file.telegram_file_id) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
-      } else if (file.disk_path) {
+      if (file.disk_path) {
         sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+      } else if (file.telegram_file_id) {
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
       } else {
         await ctx.reply("❌ فایل در فضای ذخیره‌سازی پیدا نشد.");
         return false;
