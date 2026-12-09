@@ -58,8 +58,13 @@ export function createBot(token) {
 
   async function sendStoredFile(ctx, file) {
     if (file.storage_id && file.object_key) {
-      const body = await getObjectReadStream(file.storage_id, file.object_key);
-      return ctx.api.sendDocument(ctx.chat.id, new InputFile(body, file.original_name), { caption: file.original_name });
+      try {
+        const body = await getObjectReadStream(file.storage_id, file.object_key);
+        return await ctx.api.sendDocument(ctx.chat.id, new InputFile(body, file.original_name), { caption: file.original_name });
+      } catch (error) {
+        console.error("[object-storage-download]", { storageId: file.storage_id, message: error.message });
+        if (!file.telegram_file_id) throw error;
+      }
     }
     if (file.disk_path) {
       return ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
