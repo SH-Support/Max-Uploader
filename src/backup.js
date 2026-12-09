@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
 const BACKUP_DIR = path.resolve(process.env.BACKUP_DIR || path.join(STORAGE_DIR, "backups"));
+let backupRunning = false;
 
 function connectionParts(connectionString) {
   const url = new URL(connectionString);
@@ -31,6 +32,9 @@ async function dumpDatabase(connectionString, outputPath) {
 }
 
 export async function runBackup() {
+  if (backupRunning) throw new Error("A backup operation is already running");
+  backupRunning = true;
+  try {
   await fs.mkdir(path.join(STORAGE_DIR, "uploads"), { recursive: true });
   await fs.mkdir(BACKUP_DIR, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -55,6 +59,9 @@ export async function runBackup() {
   } catch (error) {
     await fs.rm(folder, { recursive: true, force: true }).catch(() => {});
     throw error;
+  }
+  } finally {
+    backupRunning = false;
   }
 }
 
