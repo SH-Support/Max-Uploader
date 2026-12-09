@@ -1,9 +1,9 @@
-import { createHash, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const scrypt = promisify(scryptCallback);
 const pepper = process.env.APP_SECRET;
-if (!pepper) throw new Error("APP_SECRET is required");
+if (!pepper || pepper.length < 32) throw new Error("APP_SECRET must contain at least 32 characters");
 
 export async function hashPassword(password) {
   const salt = randomBytes(16).toString("hex");
@@ -20,9 +20,23 @@ export async function verifyPassword(password, stored) {
 }
 
 export function generateEightDigitCode() {
-  return String(randomInt(10_000_000, 100_000_000));
+  return String(randomInt(10000000, 100000000));
 }
 
 export function generateFilePassword() {
-  return String(randomInt(100_000, 1_000_000));
+  return randomBytes(12).toString("base64url");
+}
+
+export function makeToken() {
+  return randomBytes(32).toString("base64url");
+}
+
+export function tokenDigest(token) {
+  return createHmac("sha256", pepper).update(String(token)).digest("hex");
+}
+
+export function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && timingSafeEqual(left, right);
 }
