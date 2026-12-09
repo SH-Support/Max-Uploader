@@ -28,6 +28,18 @@ export async function initializeDatabases() {
     );
     CREATE INDEX IF NOT EXISTS download_codes_active_code_idx ON download_codes (code) WHERE active = TRUE;
     CREATE INDEX IF NOT EXISTS download_codes_file_id_idx ON download_codes (file_id);
+    CREATE TABLE IF NOT EXISTS download_bundles (
+      id BIGSERIAL PRIMARY KEY,
+      code CHAR(8) NOT NULL UNIQUE,
+      file_ids UUID[] NOT NULL,
+      password_hash TEXT,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      expires_at TIMESTAMPTZ,
+      max_downloads BIGINT,
+      download_count BIGINT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS download_bundles_active_code_idx ON download_bundles (code) WHERE active = TRUE;
   `);
 
   await filesDb.query(`
