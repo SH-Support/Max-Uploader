@@ -9,7 +9,8 @@ import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
-const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 5 * 1024 ** 3 : 20 * 1024 * 1024;\nconst pendingUploads = new Map();
+const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 5 * 1024 ** 3 : 20 * 1024 * 1024;
+const pendingUploads = new Map();
 
 function formatBytes(bytes) {
   const value = Number(bytes || 0);
@@ -20,7 +21,11 @@ function formatBytes(bytes) {
 }
 
 export function createBot(token) {
-  const bot = new Bot(token, process.env.TELEGRAM_API_ROOT ? { client: { apiRoot: process.env.TELEGRAM_API_ROOT } } : {});\n\n  async function isMember(ctx, channel) {\n    try { const member = await ctx.api.getChatMember(channel, ctx.from.id); return ["creator", "administrator", "member"].includes(member.status) || (member.status === "restricted" && member.is_member); } catch (error) { console.error("[join-check]", error.message); return false; }\n  }\n\n  bot.use(async (ctx, next) => {\n    if (!ctx.from || ctx.chat?.type !== "private" || ctx.from.is_bot) return next();\n    if (await isAdmin(ctx.from.id)) return next();\n    const { channel } = await getJoinSettings();\n    if (!channel) return next();\n    const text = ctx.message?.text || "";\n    if (text.startsWith("/claimadmin") || text === "🔄 بررسی عضویت") return next();\n    if (await isMember(ctx, channel)) return next();\n    const username = channel.startsWith("@") ? channel.slice(1) : "";\n    const link = username ? `https://t.me/${username}` : "";\n    const k = new Keyboard().text("🔄 بررسی عضویت").resized().persistent();\n    await ctx.reply(`🔒 برای استفاده از ربات ابتدا عضو کانال زیر شوید:\\n${link || channel}\\n\\nپس از عضویت، دکمه «بررسی عضویت» را بزنید.`, { reply_markup: k });\n  });
+  const bot = new Bot(token, process.env.TELEGRAM_API_ROOT ? { client: { apiRoot: process.env.TELEGRAM_API_ROOT } } : {});
+
+  async function isMember(ctx, channel) {\n    try { const member = await ctx.api.getChatMember(channel, ctx.from.id); return ["creator", "administrator", "member"].includes(member.status) || (member.status === "restricted" && member.is_member); } catch (error) { console.error("[join-check]", error.message); return false; }\n  }
+
+  bot.use(async (ctx, next) => {\n    if (!ctx.from || ctx.chat?.type !== "private" || ctx.from.is_bot) return next();\n    if (await isAdmin(ctx.from.id)) return next();\n    const { channel } = await getJoinSettings();\n    if (!channel) return next();\n    const text = ctx.message?.text || "";\n    if (text.startsWith("/claimadmin") || text === "🔄 بررسی عضویت") return next();\n    if (await isMember(ctx, channel)) return next();\n    const username = channel.startsWith("@") ? channel.slice(1) : "";\n    const link = username ? `https://t.me/${username}` : "";\n    const k = new Keyboard().text("🔄 بررسی عضویت").resized().persistent();\n    await ctx.reply(`🔒 برای استفاده از ربات ابتدا عضو کانال زیر شوید:\\n${link || channel}\\n\\nپس از عضویت، دکمه «بررسی عضویت» را بزنید.`, { reply_markup: k });\n  });
 
   bot.command("start", async (ctx) => {
     if (ctx.chat.type !== "private") return ctx.reply("برای امنیت، لطفاً ربات را در گفت‌وگوی خصوصی باز کنید.");
