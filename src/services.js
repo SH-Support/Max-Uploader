@@ -178,3 +178,52 @@ export async function revokeDownloadCode(code) {
   );
   return Boolean(result.rowCount);
 }
+
+export async function isPremiumUser(telegramId) {
+  const result = await filesDb.query(
+    "SELECT 1 FROM user_subscriptions WHERE telegram_id = $1 AND expires_at > NOW()",
+    [telegramId]
+  );
+  return Boolean(result.rowCount);
+}
+
+export async function setPremiumUser(telegramId, days, grantedBy) {
+  const result = await filesDb.query(
+    `INSERT INTO user_subscriptions (telegram_id, plan, expires_at, granted_by)
+     VALUES ($1, 'premium', NOW() + ($2::text || ' days')::interval, $3)
+     ON CONFLICT (telegram_id) DO UPDATE
+     SET plan = 'premium', expires_at = GREATEST(user_subscriptions.expires_at, NOW()) + ($2::text || ' days')::interval,
+         granted_by = EXCLUDED.granted_by
+     RETURNING expires_at`,
+    [telegramId, days, grantedBy]
+  );
+  return result.rows[0].expires_at;
+}
+
+export async function removePremiumUser(telegramId) {
+  const result = await filesDb.query("DELETE FROM user_subscriptions WHERE telegram_id = $1 RETURNING telegram_id", [telegramId]);
+  return Boolean(result.rowCount);
+}
+
+export async function setOwnedFileLimits(ownerTelegramId, code, days, maxDownloads) {
+  const file = await codesDb.query(
+    "SELECT file_id FROM download_codes WHERE code = $1 AND active = TRUE",
+    [String(code)]
+  );
+  const fileId = file.rows[0]?.file_id;
+  if (!fileId) return false;
+  const owned = await filesDb.query(
+    "SELECT 1 FROM files WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL",
+    [fileId, ownerTelegramId]
+  );
+  if (!owned.rowCount) return false;
+  await codesDb.query(
+    `UPDATE download_codes
+     SET expires_at = NOW() + ($2::text || ' days')::interval,
+         max_downloads = $3,
+         download_count = 0
+     WHERE code = $1 AND active = TRUE`,
+    [String(code), days, maxDownloads]
+  );
+  return true;
+}
