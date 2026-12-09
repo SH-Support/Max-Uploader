@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { S3Client, HeadObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, HeadBucketCommand, HeadObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { filesDb } from "./db.js";
 
@@ -72,7 +72,7 @@ async function hashFile(filePath) {
   return { sha256: hash.digest("hex"), sizeBytes };
 }
 
-async function selectBackend(sizeBytes) {
+async function selectBackends(sizeBytes) {
   const result = await filesDb.query(
     `SELECT b.id, b.bucket, b.capacity_bytes, b.priority,
             COALESCE(usage.used_bytes, 0)::bigint AS used_bytes
@@ -84,49 +84,61 @@ async function selectBackend(sizeBytes) {
      WHERE b.enabled = TRUE
      ORDER BY b.priority ASC, b.created_at ASC`
   );
-  for (const row of result.rows) {
-    if (!clients.has(row.id)) continue;
-    if (row.capacity_bytes !== null && BigInt(row.used_bytes) + BigInt(sizeBytes) > BigInt(row.capacity_bytes)) continue;
-    return { id: row.id, bucket: row.bucket, client: clients.get(row.id) };
-  }
-  throw new Error("No active object storage backend has enough configured capacity");
+  return result.rows
+    .filter((row) => clients.has(row.id))
+    .filter((row) => row.capacity_bytes === null || BigInt(row.used_bytes) + BigInt(sizeBytes) <= BigInt(row.capacity_bytes))
+    .map((row) => ({ id: row.id, bucket: row.bucket, client: clients.get(row.id) }));
 }
 
 export async function storeFileFromPath(filePath, { mimeType = null } = {}) {
   const { sha256, sizeBytes } = await hashFile(filePath);
   if (!isObjectStorageConfigured()) return { storageId: null, objectKey: null, sha256, sizeBytes };
-  const backend = await selectBackend(sizeBytes);
+  const backends = await selectBackends(sizeBytes);
+  if (!backends.length) throw new Error("No active object storage backend has enough configured capacity");
   const key = `objects/${sha256.slice(0, 2)}/${sha256}`;
-  try {
-    const head = await backend.client.send(new HeadObjectCommand({ Bucket: backend.bucket, Key: key }));
-    if (Number(head.ContentLength) !== sizeBytes || head.Metadata?.sha256 !== sha256) {
-      throw new Error("Existing object failed size or SHA-256 verification");
+  const failures = [];
+  for (const backend of backends) {
+    try {
+      let exists = false;
+      try {
+        const head = await backend.client.send(new HeadObjectCommand({ Bucket: backend.bucket, Key: key }));
+        if (Number(head.ContentLength) !== sizeBytes || head.Metadata?.sha256 !== sha256) {
+          throw new Error("Existing object failed size or SHA-256 verification");
+        }
+        exists = true;
+      } catch (error) {
+        if (error?.$metadata?.httpStatusCode !== 404 && error?.name !== "NotFound" && error?.Code !== "NotFound") {
+          if (error?.$metadata?.httpStatusCode) throw error;
+          if (!["NoSuchKey", "NotFound"].includes(error?.name)) throw error;
+        }
+      }
+      if (!exists) {
+        const upload = new Upload({
+          client: backend.client,
+          params: {
+            Bucket: backend.bucket,
+            Key: key,
+            Body: createReadStream(filePath),
+            ContentType: mimeType || "application/octet-stream",
+            Metadata: { sha256 }
+          },
+          partSize: 16 * 1024 * 1024,
+          queueSize: 4,
+          leavePartsOnError: false
+        });
+        await upload.done();
+      }
+      const verified = await backend.client.send(new HeadObjectCommand({ Bucket: backend.bucket, Key: key }));
+      if (Number(verified.ContentLength) !== sizeBytes || verified.Metadata?.sha256 !== sha256) {
+        throw new Error("Object storage verification failed after upload");
+      }
+      return { storageId: backend.id, objectKey: key, sha256, sizeBytes };
+    } catch (error) {
+      failures.push(`${backend.id}: ${error.message}`);
+      console.error(`[storage] backend ${backend.id} failed; trying next backend:`, error.message);
     }
-  } catch (error) {
-    if (error?.$metadata?.httpStatusCode !== 404 && error?.name !== "NotFound" && error?.Code !== "NotFound") {
-      if (error?.$metadata?.httpStatusCode) throw error;
-      if (!["NoSuchKey", "NotFound"].includes(error?.name)) throw error;
-    }
-    const upload = new Upload({
-      client: backend.client,
-      params: {
-        Bucket: backend.bucket,
-        Key: key,
-        Body: createReadStream(filePath),
-        ContentType: mimeType || "application/octet-stream",
-        Metadata: { sha256 }
-      },
-      partSize: 16 * 1024 * 1024,
-      queueSize: 4,
-      leavePartsOnError: false
-    });
-    await upload.done();
   }
-  const verified = await backend.client.send(new HeadObjectCommand({ Bucket: backend.bucket, Key: key }));
-  if (Number(verified.ContentLength) !== sizeBytes || verified.Metadata?.sha256 !== sha256) {
-    throw new Error("Object storage verification failed after upload");
-  }
-  return { storageId: backend.id, objectKey: key, sha256, sizeBytes };
+  throw new Error(`All object storage backends failed: ${failures.join(" | ")}`);
 }
 
 export async function getObjectReadStream(storageId, objectKey) {
@@ -142,13 +154,10 @@ export async function checkObjectStorageHealth() {
   const results = [];
   for (const [id, config] of configs) {
     try {
-      await clients.get(id).send(new HeadObjectCommand({ Bucket: config.bucket, Key: "__max_uploader_healthcheck_missing__" }));
+      await clients.get(id).send(new HeadBucketCommand({ Bucket: config.bucket }));
+      results.push({ id, ok: true });
     } catch (error) {
-      if (error?.$metadata?.httpStatusCode === 404 || ["NotFound", "NoSuchKey"].includes(error?.name)) {
-        results.push({ id, ok: true });
-      } else {
-        results.push({ id, ok: false, error: error.message });
-      }
+      results.push({ id, ok: false, error: error.message });
     }
   }
   return results;
