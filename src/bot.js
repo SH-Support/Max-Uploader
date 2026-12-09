@@ -530,7 +530,8 @@ export function createBot(token) {
       const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? "photo";
       pendingUploads.set(ctx.from.id, { diskPath, originalName, mimeType: media.mime_type ?? null, size, telegramFileId: media.file_id, telegramFileUniqueId: media.file_unique_id, awaitingPassword: false });
       const keyboard = new Keyboard().text("🔓 بدون رمز").text("🎲 رمز تصادفی").row().text("✍️ رمز دلخواه").resized().persistent();
-      await ctx.api.editMessageText(ctx.chat.id, status.message_id, `✅ فایل دریافت شد: ${originalName}\nحجم: ${formatBytes(size)}\n\nحالا نوع رمز فایل را انتخاب کنید:`, { reply_markup: keyboard });
+      await ctx.reply(`✅ فایل دریافت شد: ${originalName}\nحجم: ${formatBytes(size)}\n\nحالا نوع رمز فایل را انتخاب کنید:`, { reply_markup: keyboard });
+      await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
     } catch (error) {
       if (diskPath) await fs.unlink(diskPath).catch(() => {});
       console.error("[upload]", { message: error.message, code: error.code, stack: error.stack, filePath: telegramFile?.file_path, apiRootConfigured: Boolean(process.env.TELEGRAM_API_ROOT), fileBaseConfigured: Boolean(process.env.TELEGRAM_FILE_BASE_URL) });
