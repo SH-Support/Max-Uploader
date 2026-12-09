@@ -126,7 +126,7 @@ export async function claimFirstAdmin(telegramId, suppliedSecret) {
   const result = await filesDb.query(
     `INSERT INTO admins (telegram_id, role)
      SELECT $1, 'owner' WHERE NOT EXISTS (SELECT 1 FROM admins)
-     ON CONFLICT (telegram_id) DO NOTHING RETURNING telegram_id`,
+     ON CONFLICT DO NOTHING RETURNING telegram_id`,
     [telegramId]
   );
   return Boolean(result.rowCount) || await isAdmin(telegramId);
