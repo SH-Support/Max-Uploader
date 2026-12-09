@@ -78,7 +78,11 @@ export function createBot(token) {
   bot.command("admin", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     const stats = await getAdminStats();
-    await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}\n\nبرای تنظیم دامنه: /setdomain https://example.com\nبرای بکاپ: /backup`);
+    const keyboard = new InlineKeyboard()
+      .text("📊 آمار", "admin_stats").row()
+      .text("💾 تهیه بکاپ", "admin_backup").row()
+      .text("⚙️ راهنمای تنظیمات", "admin_help");
+    await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}`, { reply_markup: keyboard });
   });
 
   bot.callbackQuery("admin_stats", async (ctx) => {
