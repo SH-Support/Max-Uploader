@@ -435,9 +435,9 @@ export function createBot(token) {
   bot.command("delete", async (ctx) => {
     const code = ctx.match.trim();
     if (!/^\d{8}$/.test(code)) return ctx.reply("فرمت: /delete 12345678");
-    const deletedPath = await deleteUserFile(ctx.from.id, code);
-    if (deletedPath) await fs.unlink(deletedPath).catch((error) => console.error("[delete-file]", error));
-    await ctx.reply(deletedPath ? "فایل حذف و لینک آن غیرفعال شد." : "فایلی با این کد در حساب شما پیدا نشد.");
+    const deleted = await deleteUserFile(ctx.from.id, code);
+    if (deleted?.diskPath) await fs.unlink(deleted.diskPath).catch((error) => console.error("[delete-file]", error));
+    await ctx.reply(deleted ? "فایل حذف و لینک آن غیرفعال شد." : "فایلی با این کد در حساب شما پیدا نشد.");
   });
 
   bot.command("claimadmin", async (ctx) => {
