@@ -7,10 +7,12 @@
   "scripts": {
     "start": "node src/index.js",
     "restore": "node src/restore-cli.js",
-    "check": "node --check src/index.js && node --check src/bot.js && node --check src/server.js && node --check src/db.js && node --check src/security.js && node --check src/services.js && node --check src/backup.js && node --check src/restore-cli.js",
+    "check": "node --check src/index.js && node --check src/bot.js && node --check src/server.js && node --check src/db.js && node --check src/security.js && node --check src/services.js && node --check src/backup.js && node --check src/restore-cli.js && node --check src/storage.js",
     "test": "node --test"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.850.0",
+    "@aws-sdk/lib-storage": "^3.850.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
