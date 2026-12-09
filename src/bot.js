@@ -132,7 +132,8 @@ export function createBot(token) {
 
   bot.hears(["۵ ثانیه", "۱۰ ثانیه", "۳۰ ثانیه", "۶۰ ثانیه", "۱۲۰ ثانیه"], async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    const seconds = Number(ctx.message.text.replace(/[^0-9]/g, ""));
+    const secondsByLabel = { "۵ ثانیه": 5, "۱۰ ثانیه": 10, "۳۰ ثانیه": 30, "۶۰ ثانیه": 60, "۱۲۰ ثانیه": 120 };
+    const seconds = secondsByLabel[ctx.message.text];
     await setAutoDeleteSeconds(seconds);
     await ctx.reply(`✅ حذف خودکار پیام‌های ربات روی ${seconds} ثانیه تنظیم شد.`);
   });
