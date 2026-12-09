@@ -89,7 +89,7 @@ export function createBot(token) {
     await ctx.answerCallbackQuery();
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     const stats = await getAdminStats();
-    await ctx.reply(`📊 گزارش سامانه\\nکاربران: ${stats.users}\\nفایل‌ها: ${stats.files}\\nدانلودها: ${stats.downloads}\\nفضای مصرفی: ${formatBytes(stats.bytes)}`);
+    await ctx.reply(`📊 گزارش سامانه\nکاربران: ${stats.users}\nفایل‌ها: ${stats.files}\nدانلودها: ${stats.downloads}\nفضای مصرفی: ${formatBytes(stats.bytes)}`);
   });
 
   bot.callbackQuery("admin_backup", async (ctx) => {
@@ -108,7 +108,7 @@ export function createBot(token) {
   bot.callbackQuery("admin_help", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\\n📦 بکاپ دستی: /backup\\n♻️ بازیابی: /restore confirm\\n📊 گزارش: /admin");
+    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\n📦 بکاپ دستی: /backup\n♻️ بازیابی: /restore confirm\n📊 گزارش: /admin");
   });
 
   bot.command("setdomain", async (ctx) => {
@@ -131,7 +131,7 @@ export function createBot(token) {
     await ctx.reply("⏳ بازیابی آغاز شد؛ تا پایان عملیات ربات را متوقف نکنید.");
     try {
       const folder = await restoreLatestBackup();
-      await ctx.reply(`✅ بازیابی از بکاپ انجام شد.\\n${folder}`);
+      await ctx.reply(`✅ بازیابی از بکاپ انجام شد.\n${folder}`);
     } catch (error) {
       console.error("[restore]", error);
       await ctx.reply("❌ بازیابی ناموفق بود. گزارش خطا در لاگ سرور ثبت شد.");
