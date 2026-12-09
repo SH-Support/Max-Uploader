@@ -33,7 +33,7 @@ export async function initializeDatabases() {
   await filesDb.query(`
     CREATE TABLE IF NOT EXISTS files (
       id UUID PRIMARY KEY, owner_telegram_id BIGINT NOT NULL, original_name TEXT NOT NULL,
-      mime_type TEXT, size_bytes BIGINT NOT NULL, telegram_file_id TEXT, telegram_file_unique_id TEXT,
+      mime_type TEXT, size_bytes BIGINT NOT NULL, telegram_file_id TEXT, telegram_file_unique_id TEXT, telegram_file_type TEXT,
       disk_path TEXT, storage_status TEXT NOT NULL DEFAULT 'pending', deleted_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -62,6 +62,7 @@ export async function initializeDatabases() {
     );
   `);
   await filesDb.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ");
+  await filesDb.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS telegram_file_type TEXT");
   await filesDb.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS storage_id TEXT");
   await filesDb.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS object_key TEXT");
   await filesDb.query("ALTER TABLE files ADD COLUMN IF NOT EXISTS sha256 CHAR(64)");
