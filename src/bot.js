@@ -11,6 +11,7 @@ import { getObjectReadStream } from "./storage.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
 const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 : 20 * 1024 * 1024;
+const TELEGRAM_SEND_LIMIT = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 : 50 * 1024 * 1024;
 const pendingUploads = new Map();
 const pendingJoinSetup = new Map();
 const filePicker = new Map();
@@ -683,7 +684,7 @@ export function createBot(token) {
     const media = message.document ?? message.video ?? message.audio ?? message.photo?.at(-1);
     if (!media) return;
     const size = Number(media.file_size ?? 0);
-    if (size > 5 * 1024 ** 3) return ctx.reply("❌ سقف هر فایل ۵ گیگابایت است.");
+    if (size > TELEGRAM_SEND_LIMIT) return ctx.reply(process.env.TELEGRAM_API_ROOT ? "❌ حجم فایل از سقف ۲ گیگابایتی ارسال در Local Bot API بیشتر است." : "❌ حجم فایل از سقف ۵۰ مگابایتی ارسال در Bot API استاندارد بیشتر است. برای فایل‌های بزرگ‌تر باید Local Bot API راه‌اندازی شود.");
     if (!size || size > BOT_API_DOWNLOAD_LIMIT) {
       const base = await getPublicBaseUrl();
       if (!base) return ctx.reply("دامنه عمومی آپلود تنظیم نشده است. ابتدا دامنه Railway را فعال کنید.");
