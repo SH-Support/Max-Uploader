@@ -685,10 +685,10 @@ export function createBot(token) {
     const size = Number(media.file_size ?? 0);
     if (size > 5 * 1024 ** 3) return ctx.reply("❌ سقف هر فایل ۵ گیگابایت است.");
     if (!size || size > BOT_API_DOWNLOAD_LIMIT) {
-      const token = await createUploadSession(ctx.from.id);
       const base = await getPublicBaseUrl();
-      if (!base) return ctx.reply("این فایل از محدودیت API فعلی بزرگ‌تر است. ابتدا Local Bot API را راه‌اندازی کنید یا از دامنه آپلود استفاده کنید.");
-      return ctx.reply(`برای فایل‌های بزرگ‌تر از محدودیت دریافت فعلی، از آپلود مرورگری استفاده کنید:\\n${base}/upload/${token}`);
+      if (!base) return ctx.reply("دامنه عمومی آپلود تنظیم نشده است. ابتدا دامنه Railway را فعال کنید.");
+      const token = await createUploadSession(ctx.from.id);
+      return ctx.reply(`برای این فایل از آپلود مرورگری استفاده کنید:\n${base}/upload/${token}\n\nاین لینک تا ۳۰ دقیقه معتبر است و فقط یک‌بار استفاده می‌شود. سقف هر فایل ۵ گیگابایت است.`);
     }
 
     const status = await ctx.reply("⏳ در حال دریافت فایل از تلگرام...");
