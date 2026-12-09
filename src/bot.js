@@ -4,7 +4,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds, getDownloadCodeInfo, getDownloadRecord } from "./services.js";
+import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds, getDownloadCodeInfo, getDownloadRecord, registerDownloadBundle, getDownloadBundleRecord } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
 
@@ -59,6 +59,36 @@ export function createBot(token) {
   });
 
   async function deliverDownload(ctx, code, password = null) {
+    const bundleFiles = await getDownloadBundleRecord(code, password);
+    if (bundleFiles) {
+      try {
+        const sentMessages = [];
+        for (const file of bundleFiles) {
+          if (file.disk_path) {
+            sentMessages.push(await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name }));
+          } else if (file.telegram_file_id) {
+            sentMessages.push(await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name }));
+          } else {
+            throw new Error(`Stored file missing: ${file.original_name}`);
+          }
+        }
+        if (!(await isAdmin(ctx.from.id))) {
+          const deleteAfter = await getAutoDeleteSeconds();
+          if (deleteAfter > 0) {
+            for (const sent of sentMessages) {
+              const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sent.message_id).catch(() => {}), deleteAfter * 1000);
+              timer.unref?.();
+            }
+          }
+        }
+        await ctx.reply(`✅ هر ${bundleFiles.length} فایل مجموعه برای شما ارسال شد.`);
+        return true;
+      } catch (error) {
+        console.error("[deep-link-bundle-download]", error);
+        await ctx.reply("❌ ارسال کامل مجموعه ناموفق بود. لطفاً بعداً دوباره تلاش کنید.");
+        return false;
+      }
+    }
     const file = await getDownloadRecord(code, password);
     if (!file) {
       await ctx.reply(password ? "❌ رمز اشتباه است یا لینک دیگر معتبر نیست. دوباره رمز را ارسال کنید." : "❌ لینک نامعتبر، منقضی یا غیرفعال است.");
@@ -573,8 +603,13 @@ export function createBot(token) {
       }
     }
     pendingUploads.delete(ctx.from.id);
-    const lines = results.map((item, index) => `${index + 1}. ${item.originalName}\n🔢 کد: ${item.code}\n🔗 https://t.me/${username}?start=d_${item.code}`);
-    await ctx.reply(`🎉 مجموعه فایل‌ها با موفقیت ثبت شد.\n📁 تعداد: ${results.length}\n🔐 رمز مشترک: ${password || "بدون رمز"}\n\n${lines.join("\n\n")}\n\nهر لینک فقط فایل مربوط به خودش را ارسال می‌کند.`);
+    try {
+      const bundle = await registerDownloadBundle(results.map((item) => item.code), password);
+      await ctx.reply(`🎉 مجموعه فایل‌ها با موفقیت ثبت شد.\n📁 تعداد: ${results.length}\n🔐 رمز مشترک: ${password || "بدون رمز"}\n🔢 کد مشترک: ${bundle.code}\n🔗 لینک دریافت همه فایل‌ها:\nhttps://t.me/${username}?start=d_${bundle.code}\n\nبا باز کردن این یک لینک، تمام فایل‌های مجموعه ارسال می‌شوند.`);
+    } catch (error) {
+      console.error("[register-upload-bundle]", error);
+      await ctx.reply("⚠️ فایل‌ها ثبت شدند، اما ساخت لینک مشترک ناموفق بود. لطفاً دوباره تلاش کنید.");
+    }
   }
 
   bot.hears("🔓 بدون رمز", async (ctx) => finishPendingUpload(ctx, null));
