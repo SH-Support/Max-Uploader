@@ -93,8 +93,8 @@ async function selectBackend(sizeBytes) {
 }
 
 export async function storeFileFromPath(filePath, { mimeType = null } = {}) {
-  if (!isObjectStorageConfigured()) return null;
   const { sha256, sizeBytes } = await hashFile(filePath);
+  if (!isObjectStorageConfigured()) return { storageId: null, objectKey: null, sha256, sizeBytes };
   const backend = await selectBackend(sizeBytes);
   const key = `objects/${sha256.slice(0, 2)}/${sha256}`;
   try {
@@ -114,8 +114,7 @@ export async function storeFileFromPath(filePath, { mimeType = null } = {}) {
         Key: key,
         Body: createReadStream(filePath),
         ContentType: mimeType || "application/octet-stream",
-        Metadata: { sha256 },
-        ServerSideEncryption: "AES256"
+        Metadata: { sha256 }
       },
       partSize: 16 * 1024 * 1024,
       queueSize: 4,
