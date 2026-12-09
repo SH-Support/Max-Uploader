@@ -67,9 +67,9 @@ export function createBot(token) {
     try {
       let sentFile;
       if (file.disk_path) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name, reply_markup: { remove_keyboard: true } });
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
       } else if (file.telegram_file_id) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name, reply_markup: { remove_keyboard: true } });
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
       } else {
         await ctx.reply("❌ فایل در فضای ذخیره‌سازی پیدا نشد.");
         return false;
@@ -300,7 +300,7 @@ export function createBot(token) {
     const lines = rows.map((row, index) => `${index + 1}. ${row.original_name} — ${formatBytes(row.size_bytes)}`);
     await ctx.reply(`📁 فایل‌های شما\n\n${lines.join("\n")}\n\nبرای دریافت، دکمه شماره فایل را بزنید:`, { reply_markup: k });
   });
-  bot.hears(/دریافت\\s*([0-9۰-۹٠-٩]+)/u, async (ctx) => {
+  bot.hears(/دریافت\s*([0-9۰-۹٠-٩]+)/u, async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("برای دریافت فایل، لینک اختصاصی را باز کنید.");
     const rawNumber = ctx.match[1].replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))).replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
     const index = Number(rawNumber) - 1;
@@ -588,6 +588,12 @@ export function createBot(token) {
   });
 
   bot.on("message:text", async (ctx, next) => {
+    const downloadCode = pendingDownloadPasswords.get(ctx.from.id);
+    if (downloadCode) {
+      const completed = await deliverDownload(ctx, downloadCode, ctx.message.text);
+      if (completed) pendingDownloadPasswords.delete(ctx.from.id);
+      return;
+    }
     if (!(await isAdmin(ctx.from.id))) return next();
     const batch = pendingUploads.get(ctx.from.id);
     if (batch?.stage === "naming") {
@@ -602,12 +608,6 @@ export function createBot(token) {
       if (password.length < 4 || password.length > 128) return ctx.reply("رمز باید بین ۴ تا ۱۲۸ نویسه باشد. دوباره بفرستید.");
       batch.awaitingPassword = false;
       return finishPendingUpload(ctx, password);
-    }
-    const downloadCode = pendingDownloadPasswords.get(ctx.from.id);
-    if (downloadCode) {
-      const completed = await deliverDownload(ctx, downloadCode, ctx.message.text);
-      if (completed) pendingDownloadPasswords.delete(ctx.from.id);
-      return;
     }
     return next();
   });
@@ -667,7 +667,8 @@ export function createBot(token) {
         : error.message?.includes("fetch failed")
           ? "ارتباط با سرور فایل تلگرام برقرار نشد؛ آدرس API را بررسی کنید."
           : "خطای داخلی هنگام دریافت یا ذخیره فایل رخ داد.";
-      await ctx.api.editMessageText(ctx.chat.id, status.message_id, `❌ دریافت فایل ناموفق بود.\\nعلت: ${reason}\\nجزئیات در لاگ Railway ثبت شد.`);
+      await ctx.reply(`❌ دریافت فایل ناموفق بود.\\nعلت: ${reason}\\nجزئیات در لاگ Railway ثبت شد.`);
+      await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
     }
   });
 
