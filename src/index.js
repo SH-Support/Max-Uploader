@@ -18,11 +18,10 @@ await fs.mkdir(path.join(storageDir, "backups"), { recursive: true });
 await initializeDatabases();
 await initializeObjectStorage();
 
-const app = createDownloadServer();
+const bot = createBot(process.env.BOT_TOKEN);
+const app = createDownloadServer(bot);
 const port = Number(process.env.PORT || 3000);
 const server = app.listen(port, "0.0.0.0", () => console.log(`[http] listening on ${port}`));
-
-const bot = createBot(process.env.BOT_TOKEN);
 void bot.start({ onStart: (info) => console.log(`[telegram] @${info.username} started`) })
   .catch((error) => console.error("[telegram] polling failed:", error));
 
