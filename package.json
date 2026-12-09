@@ -14,7 +14,7 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "grammy": "^1.35.0",
-    "multer": "^1.4.5-lts.2",
+    "multer": "^2.0.2",
     "node-cron": "^3.0.3",
     "pg": "^8.13.1"
   }
