@@ -4,12 +4,12 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits } from "./services.js";
+import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
-const BOT_API_DOWNLOAD_LIMIT = 20 * 1024 * 1024;
+const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 5 * 1024 ** 3 : 20 * 1024 * 1024;\nconst pendingUploads = new Map();
 
 function formatBytes(bytes) {
   const value = Number(bytes || 0);
@@ -20,7 +20,7 @@ function formatBytes(bytes) {
 }
 
 export function createBot(token) {
-  const bot = new Bot(token);
+  const bot = new Bot(token, process.env.TELEGRAM_API_ROOT ? { client: { apiRoot: process.env.TELEGRAM_API_ROOT } } : {});\n\n  async function isMember(ctx, channel) {\n    try { const member = await ctx.api.getChatMember(channel, ctx.from.id); return ["creator", "administrator", "member"].includes(member.status) || (member.status === "restricted" && member.is_member); } catch (error) { console.error("[join-check]", error.message); return false; }\n  }\n\n  bot.use(async (ctx, next) => {\n    if (!ctx.from || ctx.chat?.type !== "private" || ctx.from.is_bot) return next();\n    if (await isAdmin(ctx.from.id)) return next();\n    const { channel } = await getJoinSettings();\n    if (!channel) return next();\n    const text = ctx.message?.text || "";\n    if (text.startsWith("/claimadmin") || text === "🔄 بررسی عضویت") return next();\n    if (await isMember(ctx, channel)) return next();\n    const username = channel.startsWith("@") ? channel.slice(1) : "";\n    const link = username ? `https://t.me/${username}` : "";\n    const k = new Keyboard().text("🔄 بررسی عضویت").resized().persistent();\n    await ctx.reply(`🔒 برای استفاده از ربات ابتدا عضو کانال زیر شوید:\\n${link || channel}\\n\\nپس از عضویت، دکمه «بررسی عضویت» را بزنید.`, { reply_markup: k });\n  });
 
   bot.command("start", async (ctx) => {
     if (ctx.chat.type !== "private") return ctx.reply("برای امنیت، لطفاً ربات را در گفت‌وگوی خصوصی باز کنید.");
@@ -58,6 +58,36 @@ export function createBot(token) {
       .text("💾 تهیه بکاپ", "admin_backup").row()
       .text("⚙️ راهنمای تنظیمات", "admin_help");
     await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}`, { reply_markup: keyboard });
+  });
+
+  bot.command("setjoin", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const channel = ctx.match.trim();
+    if (!channel) return ctx.reply("فرمت: /setjoin @ChannelUsername\nربات باید در کانال ادمین باشد.");
+    await setJoinChannel(channel);
+    await ctx.reply(`✅ عضویت اجباری روی ${channel} تنظیم شد. ربات باید در کانال دسترسی مدیر داشته باشد.`);
+  });
+  bot.command("disablejoin", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    await setJoinChannel(null);
+    await ctx.reply("✅ عضویت اجباری غیرفعال شد.");
+  });
+  bot.command("joinstatus", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const { channel } = await getJoinSettings();
+    await ctx.reply(channel ? `کانال عضویت اجباری: ${channel}` : "عضویت اجباری غیرفعال است.");
+  });
+  bot.hears("🔄 بررسی عضویت", async (ctx) => {
+    const { channel } = await getJoinSettings();
+    if (!channel) return ctx.reply("عضویت اجباری فعال نیست.");
+    if (await isMember(ctx, channel)) return ctx.reply("✅ عضویت شما تأیید شد. /start را بزنید.");
+    await ctx.reply("❌ هنوز عضویت شما در کانال تأیید نشده است.");
+  });
+  bot.hears("⚙️ تنظیمات ربات", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const { channel } = await getJoinSettings();
+    const k = new Keyboard().text("🏠 منوی اصلی").resized().persistent();
+    await ctx.reply(`⚙️ تنظیمات ربات\nکانال عضویت اجباری: ${channel || "خاموش"}\n\n/setjoin @Channel برای فعال‌سازی یا تغییر\n/disablejoin برای غیرفعال‌سازی\n/joinstatus برای مشاهده وضعیت\n\nنکته: ربات باید در کانال ادمین باشد.`, { reply_markup: k });
   });
 
   bot.hears("📤 آپلود فایل", async (ctx) => {
@@ -256,8 +286,40 @@ export function createBot(token) {
     }
   });
 
+  async function finishPendingUpload(ctx, password) {
+    const pending = pendingUploads.get(ctx.from.id);
+    if (!pending) return ctx.reply("فایل در انتظار تنظیم رمز پیدا نشد. دوباره فایل را ارسال کنید.");
+    try {
+      const saved = await registerFile({ ownerTelegramId: ctx.from.id, originalName: pending.originalName, mimeType: pending.mimeType, sizeBytes: pending.size, telegramFileId: pending.telegramFileId, telegramFileUniqueId: pending.telegramFileUniqueId, diskPath: pending.diskPath, password });
+      const base = await getPublicBaseUrl();
+      const link = base ? `${base}/d/${saved.code}` : `کد: ${saved.code} (دامنه هنوز تنظیم نشده)`;
+      pendingUploads.delete(ctx.from.id);
+      const k = new Keyboard().text("📤 آپلود فایل").text("📁 فایل‌های من").row().text("🏠 منوی اصلی").resized().persistent();
+      await ctx.reply(`✅ فایل ذخیره شد\n\n📄 ${pending.originalName}\n📦 ${formatBytes(pending.size)}\n🔢 کد: ${saved.code}\n🔐 رمز: ${password || "بدون رمز"}\n🔗 ${link}`, { reply_markup: k });
+    } catch (error) {
+      console.error("[register-upload]", error);
+      await ctx.reply("❌ ثبت فایل ناموفق بود. فایل موقت در فضای ذخیره‌سازی باقی مانده؛ با مدیر تماس بگیرید.");
+    }
+  }
+
+  bot.hears("🔓 بدون رمز", async (ctx) => finishPendingUpload(ctx, null));
+  bot.hears("🎲 رمز تصادفی", async (ctx) => finishPendingUpload(ctx, generateFilePassword()));
+  bot.hears("✍️ رمز دلخواه", async (ctx) => {
+    if (!pendingUploads.has(ctx.from.id)) return ctx.reply("ابتدا فایل را ارسال کنید.");
+    pendingUploads.get(ctx.from.id).awaitingPassword = true;
+    await ctx.reply("رمز دلخواه را در یک پیام خصوصی بفرستید (حداقل ۴ و حداکثر ۱۲۸ نویسه).");
+  });
+  bot.on("message:text", async (ctx, next) => {
+    const pending = pendingUploads.get(ctx.from.id);
+    if (!pending?.awaitingPassword) return next();
+    const password = ctx.message.text;
+    if (password.length < 4 || password.length > 128) return ctx.reply("رمز باید بین ۴ تا ۱۲۸ نویسه باشد. دوباره بفرستید.");
+    pending.awaitingPassword = false;
+    await finishPendingUpload(ctx, password);
+  });
+
   bot.on(["message:document", "message:video", "message:audio", "message:photo"], async (ctx) => {
-    if (ctx.chat.type !== "private") return ctx.reply("برای حفظ امنیت رمز و لینک، فایل را در گفت‌وگوی خصوصی با ربات ارسال کنید.");
+    if (ctx.chat.type !== "private") return ctx.reply("برای حفظ امنیت، فایل را در گفت‌وگوی خصوصی با ربات ارسال کنید.");
     const message = ctx.message;
     const media = message.document ?? message.video ?? message.audio ?? message.photo?.at(-1);
     if (!media) return;
@@ -266,40 +328,29 @@ export function createBot(token) {
     if (!size || size > BOT_API_DOWNLOAD_LIMIT) {
       const token = await createUploadSession(ctx.from.id);
       const base = await getPublicBaseUrl();
-      if (!base) return ctx.reply("این فایل برای دریافت مستقیم از Bot API بزرگ است. دامنه عمومی Railway را فعال کنید و سپس /upload را بزنید.");
-      return ctx.reply(`این فایل از محدودیت دریافت Bot API بزرگ‌تر است. لطفاً از مسیر آپلود مستقیم استفاده کنید:\n${base}/upload/${token}`);
+      if (!base) return ctx.reply("این فایل از محدودیت API فعلی بزرگ‌تر است. ابتدا Local Bot API را راه‌اندازی کنید یا از دامنه آپلود استفاده کنید.");
+      return ctx.reply(`برای فایل‌های بزرگ‌تر از محدودیت دریافت فعلی، از آپلود مرورگری استفاده کنید:\\n${base}/upload/${token}`);
     }
 
-    const status = await ctx.reply("⏳ در حال دریافت و ذخیره فایل...");
+    const status = await ctx.reply("⏳ در حال دریافت فایل از تلگرام...");
     let diskPath;
     try {
       await fs.mkdir(path.join(STORAGE_DIR, "uploads"), { recursive: true });
       const telegramFile = await ctx.api.getFile(media.file_id);
       if (!telegramFile.file_path) throw new Error("Telegram did not return file_path");
-      const response = await fetch(`https://api.telegram.org/file/bot${token}/${telegramFile.file_path}`);
+      const fileBase = (process.env.TELEGRAM_FILE_BASE_URL || (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org")).replace(/\\/$/, "");
+      const response = await fetch(`${fileBase}/file/bot${token}/${telegramFile.file_path}`);
       if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`);
       diskPath = path.join(STORAGE_DIR, "uploads", `${randomUUID()}.bin`);
       await pipeline(response.body, createWriteStream(diskPath, { flags: "wx" }));
-      const password = generateFilePassword();
       const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? "photo";
-      const saved = await registerFile({
-        ownerTelegramId: ctx.from.id,
-        originalName,
-        mimeType: media.mime_type ?? null,
-        sizeBytes: size,
-        telegramFileId: media.file_id,
-        telegramFileUniqueId: media.file_unique_id,
-        diskPath,
-        password
-      });
-      const base = await getPublicBaseUrl();
-      const link = base ? `${base}/d/${saved.code}` : `کد: ${saved.code} (دامنه هنوز تنظیم نشده)`;
-      await ctx.api.editMessageText(ctx.chat.id, status.message_id,
-        `✅ فایل با موفقیت ذخیره شد\n\n📄 ${originalName}\n📦 ${formatBytes(size)}\n🔢 کد: ${saved.code}\n🔐 رمز: ${password}\n🔗 ${link}`);
+      pendingUploads.set(ctx.from.id, { diskPath, originalName, mimeType: media.mime_type ?? null, size, telegramFileId: media.file_id, telegramFileUniqueId: media.file_unique_id, awaitingPassword: false });
+      const keyboard = new Keyboard().text("🔓 بدون رمز").text("🎲 رمز تصادفی").row().text("✍️ رمز دلخواه").resized().persistent();
+      await ctx.api.editMessageText(ctx.chat.id, status.message_id, `✅ فایل دریافت شد: ${originalName}\nحجم: ${formatBytes(size)}\n\nحالا نوع رمز فایل را انتخاب کنید:`, { reply_markup: keyboard });
     } catch (error) {
       if (diskPath) await fs.unlink(diskPath).catch(() => {});
       console.error("[upload]", error);
-      await ctx.api.editMessageText(ctx.chat.id, status.message_id, "❌ ذخیره فایل ناموفق بود. لطفاً دوباره تلاش کنید.");
+      await ctx.api.editMessageText(ctx.chat.id, status.message_id, "❌ دریافت فایل ناموفق بود. اگر فایل بزرگ است، بررسی کنید Local Bot API به‌درستی تنظیم شده باشد.");
     }
   });
 
