@@ -101,6 +101,14 @@ export async function listUserFiles(ownerTelegramId, limit = 10) {
   return result.rows.map((row) => ({ ...row, ...(byFile.get(row.id) || {}) }));
 }
 
+export async function getOwnedFile(ownerTelegramId, fileId) {
+  const result = await filesDb.query(
+    "SELECT id, original_name, mime_type, size_bytes, telegram_file_id, disk_path FROM files WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL",
+    [String(fileId), ownerTelegramId]
+  );
+  return result.rows[0] || null;
+}
+
 export async function deleteUserFile(ownerTelegramId, code) {
   const codeResult = await codesDb.query("SELECT file_id FROM download_codes WHERE code = $1 AND active = TRUE", [String(code)]);
   const fileId = codeResult.rows[0]?.file_id;
