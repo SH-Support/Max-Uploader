@@ -7,7 +7,7 @@ import { consumeUploadSession, isUploadSessionValid, registerFile, getPublicBase
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
 const UPLOAD_DIR = path.join(STORAGE_DIR, "uploads");
-const MAX_BROWSER_UPLOAD_BYTES = 5 * 1024 ** 3;
+const MAX_BROWSER_UPLOAD_BYTES = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 : 50 * 1024 ** 2;
 
 function safeFileName(value) {
   const name = path.basename(String(value || "upload.bin").replaceAll("\\", "/"))
@@ -18,6 +18,8 @@ function safeFileName(value) {
 }
 
 function uploadPage(token) {
+  const maxBytes = MAX_BROWSER_UPLOAD_BYTES;
+  const maxLabel = process.env.TELEGRAM_API_ROOT ? "۲ گیگابایت" : "۵۰ مگابایت";
   return `<!doctype html>
 <html lang="fa" dir="rtl"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -32,12 +34,12 @@ button:disabled{opacity:.55;cursor:wait}.track{height:9px;background:#263752;bor
 #status{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:16px;color:#d4e0f3}a{color:#70b5ff}
 </style></head><body><main>
 <h1>📤 آپلود فایل بزرگ</h1>
-<p>فایل را از دستگاه خود انتخاب کنید. حداکثر حجم هر فایل ۵ گیگابایت است. پس از پایان آپلود، کد و لینک دریافت در همین صفحه و گفت‌وگوی ربات نمایش داده می‌شود.</p>
+<p>فایل را از دستگاه خود انتخاب کنید. حداکثر حجم قابل ارسال به تلگرام در این تنظیم: ${maxLabel}. پس از پایان آپلود، کد و لینک دریافت در همین صفحه و گفت‌وگوی ربات نمایش داده می‌شود.</p>
 <form id="form"><input type="file" name="file" id="file" required><button id="submit" type="submit">شروع آپلود</button></form>
 <div class="track" id="track"><div class="bar" id="bar"></div></div><div id="status" role="status"></div>
 <script>
 const form=document.getElementById('form'),file=document.getElementById('file'),button=document.getElementById('submit'),status=document.getElementById('status'),track=document.getElementById('track'),bar=document.getElementById('bar');
-form.addEventListener('submit',e=>{e.preventDefault();if(!file.files.length)return;const chosen=file.files[0];if(chosen.size>5*1024**3){status.textContent='حجم فایل بیشتر از ۵ گیگابایت است.';return;}button.disabled=true;file.disabled=true;track.style.display='block';status.textContent='در حال ارسال فایل...';const data=new FormData();data.append('file',chosen);const xhr=new XMLHttpRequest();xhr.open('POST','/upload/${token}');xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';status.textContent='در حال آپلود: '+p+'%';}};xhr.onload=()=>{let result={};try{result=JSON.parse(xhr.responseText)}catch{}if(xhr.status>=200&&xhr.status<300){bar.style.width='100%';status.innerHTML='آپلود با موفقیت انجام شد.<br>کد دریافت: <b>'+result.code+'</b><br>لینک تلگرام: <a href="'+result.deepLink+'">باز کردن لینک دریافت</a>';form.remove();}else{status.textContent=result.error||'آپلود ناموفق بود. لینک ممکن است مصرف شده باشد؛ از ربات لینک تازه بگیرید.';button.disabled=false;file.disabled=false;}};xhr.onerror=()=>{status.textContent='ارتباط قطع شد. اگر آپلود کامل نشده، لینک تازه از ربات دریافت کنید.';button.disabled=false;file.disabled=false;};xhr.send(data);});
+form.addEventListener('submit',e=>{e.preventDefault();if(!file.files.length)return;const chosen=file.files[0];if(chosen.size>${maxBytes}){status.textContent='حجم فایل بیشتر از سقف مجاز این ربات است.';return;}button.disabled=true;file.disabled=true;track.style.display='block';status.textContent='در حال ارسال فایل...';const data=new FormData();data.append('file',chosen);const xhr=new XMLHttpRequest();xhr.open('POST','/upload/${token}');xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';status.textContent='در حال آپلود: '+p+'%';}};xhr.onload=()=>{let result={};try{result=JSON.parse(xhr.responseText)}catch{}if(xhr.status>=200&&xhr.status<300){bar.style.width='100%';status.innerHTML='آپلود با موفقیت انجام شد.<br>کد دریافت: <b>'+result.code+'</b><br>لینک تلگرام: <a href="'+result.deepLink+'">باز کردن لینک دریافت</a>';form.remove();}else{status.textContent=result.error||'آپلود ناموفق بود. لینک ممکن است مصرف شده باشد؛ از ربات لینک تازه بگیرید.';button.disabled=false;file.disabled=false;}};xhr.onerror=()=>{status.textContent='ارتباط قطع شد. اگر آپلود کامل نشده، لینک تازه از ربات دریافت کنید.';button.disabled=false;file.disabled=false;};xhr.send(data);});
 </script></main></body></html>`;
 }
 
@@ -86,7 +88,7 @@ export function createDownloadServer(bot) {
         if (req.file?.path) await fs.unlink(req.file.path).catch(() => {});
         const tooLarge = error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
         console.error("[browser-upload-multipart]", { code: error.code, message: error.message });
-        return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? "حجم فایل بیشتر از سقف ۵ گیگابایت است." : "دریافت فایل ناموفق بود. از ربات لینک آپلود تازه بگیرید." });
+        return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? "حجم فایل بیشتر از سقف قابل ارسال به تلگرام است." : "دریافت فایل ناموفق بود. از ربات لینک آپلود تازه بگیرید." });
       }
       if (!req.file) return res.status(400).json({ error: "فایلی انتخاب نشده است." });
 
