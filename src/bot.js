@@ -258,9 +258,19 @@ export function createBot(token) {
     try {
       await ctx.reply("⏳ در حال آماده‌سازی فایل در تلگرام...");
       if (file.telegram_file_id) {
-        await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
+        const sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
+        const deleteAfter = await getAutoDeleteSeconds();
+        if (deleteAfter > 0) {
+          const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sentFile.message_id).catch(() => {}), deleteAfter * 1000);
+          timer.unref?.();
+        }
       } else if (file.disk_path) {
-        await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+        const sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+        const deleteAfter = await getAutoDeleteSeconds();
+        if (deleteAfter > 0) {
+          const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sentFile.message_id).catch(() => {}), deleteAfter * 1000);
+          timer.unref?.();
+        }
       } else {
         return ctx.reply("نسخه قابل دریافت این فایل پیدا نشد.");
       }
