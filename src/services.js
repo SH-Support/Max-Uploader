@@ -59,6 +59,18 @@ export async function consumeUploadSession(token) {
   return result.rows[0]?.owner_telegram_id ?? null;
 }
 
+export async function getDownloadCodeInfo(code) {
+  const result = await codesDb.query(
+    "SELECT password_hash, expires_at, max_downloads, download_count FROM download_codes WHERE code = $1 AND active = TRUE",
+    [String(code)]
+  );
+  const record = result.rows[0];
+  if (!record) return null;
+  if (record.expires_at && new Date(record.expires_at) <= new Date()) return null;
+  if (record.max_downloads !== null && Number(record.download_count) >= Number(record.max_downloads)) return null;
+  return { requiresPassword: Boolean(record.password_hash) };
+}
+
 export async function getDownloadRecord(code, password) {
   const result = await codesDb.query(
     "SELECT id, file_id, password_hash, expires_at, max_downloads, download_count FROM download_codes WHERE code = $1 AND active = TRUE",
@@ -71,7 +83,7 @@ export async function getDownloadRecord(code, password) {
   if (record.password_hash && !(await verifyPassword(password, record.password_hash))) return null;
 
   const fileResult = await filesDb.query(
-    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, disk_path FROM files WHERE id = $1 AND deleted_at IS NULL",
+    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path FROM files WHERE id = $1 AND deleted_at IS NULL",
     [record.file_id]
   );
   const file = fileResult.rows[0];
