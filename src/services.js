@@ -62,11 +62,12 @@ export async function consumeUploadSession(token) {
 export async function registerDownloadBundle(fileCodes, password = null) {
   if (!Array.isArray(fileCodes) || fileCodes.length < 1) throw new Error("A bundle must contain at least one file");
   const records = await codesDb.query(
-    "SELECT file_id FROM download_codes WHERE code = ANY($1::char(8)[]) AND active = TRUE",
+    "SELECT code, file_id FROM download_codes WHERE code = ANY($1::char(8)[]) AND active = TRUE",
     [fileCodes.map(String)]
   );
   if (records.rowCount !== fileCodes.length) throw new Error("One or more files are not registered");
-  const fileIds = records.rows.map((row) => row.file_id);
+  const fileIdByCode = new Map(records.rows.map((row) => [String(row.code).trim(), row.file_id]));
+  const fileIds = fileCodes.map((code) => fileIdByCode.get(String(code).trim()));
   const passwordHash = password ? await hashPassword(password) : null;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const code = generateEightDigitCode();
