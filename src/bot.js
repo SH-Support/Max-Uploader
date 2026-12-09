@@ -4,7 +4,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode } from "./services.js";
+import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup, restoreLatestBackup } from "./backup.js";
 
@@ -108,7 +108,7 @@ export function createBot(token) {
   bot.callbackQuery("admin_help", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\n📦 بکاپ دستی: /backup\n♻️ بازیابی: /restore confirm\n👤 بررسی کاربر: /user ID\n🚫 لغو لینک: /revoke CODE\n📊 گزارش: /admin");
+    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\n📦 بکاپ دستی: /backup\n♻️ بازیابی: /restore confirm\n👤 بررسی کاربر: /user ID\n⭐ فعال‌سازی ویژه: /premium ID DAYS\n🚫 لغو ویژه: /unpremium ID\n🚫 لغو لینک: /revoke CODE\n📊 گزارش: /admin");
   });
 
   bot.command("user", async (ctx) => {
@@ -125,6 +125,43 @@ export function createBot(token) {
     if (!/^\d{8}$/.test(code)) return ctx.reply("فرمت: /revoke 12345678");
     const revoked = await revokeDownloadCode(code);
     await ctx.reply(revoked ? "لینک غیرفعال شد." : "کد فعال پیدا نشد.");
+  });
+
+  bot.command("premium", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const [id, daysText] = ctx.match.trim().split(/\s+/);
+    const days = Number(daysText);
+    if (!/^\d{5,20}$/.test(id || "") || !Number.isInteger(days) || days < 1 || days > 3650) {
+      return ctx.reply("فرمت: /premium TELEGRAM_ID DAYS");
+    }
+    const expiresAt = await setPremiumUser(id, days, ctx.from.id);
+    await ctx.reply(`⭐ دسترسی ویژه برای ${id} فعال شد.\\nاعتبار تا: ${new Date(expiresAt).toLocaleString("fa-IR")}`);
+  });
+
+  bot.command("unpremium", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const id = ctx.match.trim();
+    if (!/^\d{5,20}$/.test(id)) return ctx.reply("فرمت: /unpremium TELEGRAM_ID");
+    const removed = await removePremiumUser(id);
+    await ctx.reply(removed ? "دسترسی ویژه کاربر لغو شد." : "اشتراک فعالی برای این کاربر ثبت نشده است.");
+  });
+
+  bot.command("premiumstatus", async (ctx) => {
+    const active = await isPremiumUser(ctx.from.id);
+    await ctx.reply(active ? "⭐ حساب شما دارای دسترسی ویژه است." : "حساب شما در سطح عادی است.");
+  });
+
+  bot.command("setlimit", async (ctx) => {
+    if (!(await isPremiumUser(ctx.from.id))) return ctx.reply("این قابلیت مخصوص کاربران ویژه است.");
+    const [code, daysText, maxText] = ctx.match.trim().split(/\s+/);
+    const days = Number(daysText);
+    const maxDownloads = Number(maxText);
+    if (!/^\d{8}$/.test(code || "") || !Number.isInteger(days) || days < 1 || days > 3650 ||
+        !Number.isInteger(maxDownloads) || maxDownloads < 1 || maxDownloads > 1000000) {
+      return ctx.reply("فرمت: /setlimit CODE DAYS MAX_DOWNLOADS");
+    }
+    const updated = await setOwnedFileLimits(ctx.from.id, code, days, maxDownloads);
+    await ctx.reply(updated ? "✅ تاریخ انقضا و سقف دانلود لینک تنظیم شد." : "فایل متعلق به شما نیست یا کد فعال نیست.");
   });
 
   bot.command("setdomain", async (ctx) => {
