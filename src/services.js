@@ -1,40 +1,59 @@
 import { randomUUID } from "node:crypto";
 import { codesDb, filesDb } from "./db.js";
-import { generateEightDigitCode, hashPassword, verifyPassword } from "./security.js";
+import { generateEightDigitCode, hashPassword, verifyPassword, makeToken, tokenDigest, safeEqual } from "./security.js";
 
-export async function registerFile({ ownerTelegramId, originalName, mimeType, sizeBytes, telegramFileId, telegramFileUniqueId, diskPath = null, password }) {
+export async function registerFile({ ownerTelegramId, originalName, mimeType = null, sizeBytes, telegramFileId = null, telegramFileUniqueId = null, diskPath, password }) {
+  if (!diskPath) throw new Error("A persistent disk copy is required before sharing a file");
   const id = randomUUID();
   await filesDb.query(
     `INSERT INTO files (id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_unique_id, disk_path, storage_status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [id, ownerTelegramId, originalName, mimeType, sizeBytes, telegramFileId, telegramFileUniqueId, diskPath, diskPath ? "stored" : "telegram_only"]
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'stored')`,
+    [id, ownerTelegramId, originalName, mimeType, sizeBytes, telegramFileId, telegramFileUniqueId, diskPath]
   );
 
-  const passwordHash = await hashPassword(password);
-  for (let attempt = 0; attempt < 12; attempt += 1) {
-    const code = generateEightDigitCode();
-    try {
-      await codesDb.query(
-        "INSERT INTO download_codes (code, file_id, password_hash) VALUES ($1,$2,$3)",
-        [code, id, passwordHash]
-      );
-      return { id, code };
-    } catch (error) {
-      if (error.code !== "23505") {
-        await filesDb.query("DELETE FROM files WHERE id = $1", [id]);
-        throw error;
+  try {
+    const passwordHash = await hashPassword(password);
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const code = generateEightDigitCode();
+      try {
+        await codesDb.query(
+          "INSERT INTO download_codes (code, file_id, password_hash) VALUES ($1,$2,$3)",
+          [code, id, passwordHash]
+        );
+        return { id, code };
+      } catch (error) {
+        if (error.code !== "23505") throw error;
       }
     }
+    throw new Error("Unable to allocate a unique 8-digit code");
+  } catch (error) {
+    await filesDb.query("DELETE FROM files WHERE id = $1", [id]);
+    throw error;
   }
-  await filesDb.query("DELETE FROM files WHERE id = $1", [id]);
-  throw new Error("Could not allocate a unique 8-digit code");
+}
+
+export async function createUploadSession(ownerTelegramId) {
+  const token = makeToken();
+  await filesDb.query(
+    "INSERT INTO upload_sessions (token_hash, owner_telegram_id, expires_at) VALUES ($1,$2,NOW() + INTERVAL '30 minutes')",
+    [tokenDigest(token), ownerTelegramId]
+  );
+  return token;
+}
+
+export async function consumeUploadSession(token) {
+  const result = await filesDb.query(
+    `UPDATE upload_sessions SET consumed_at = NOW()
+     WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > NOW()
+     RETURNING owner_telegram_id`,
+    [tokenDigest(token)]
+  );
+  return result.rows[0]?.owner_telegram_id ?? null;
 }
 
 export async function getDownloadRecord(code, password) {
   const result = await codesDb.query(
-    `SELECT id, file_id, password_hash, expires_at, max_downloads, download_count
-     FROM download_codes
-     WHERE code = $1 AND active = TRUE`,
+    "SELECT id, file_id, password_hash, expires_at, max_downloads, download_count FROM download_codes WHERE code = $1 AND active = TRUE",
     [String(code)]
   );
   const record = result.rows[0];
@@ -44,10 +63,86 @@ export async function getDownloadRecord(code, password) {
   if (!(await verifyPassword(password, record.password_hash))) return null;
 
   const fileResult = await filesDb.query(
-    "SELECT id, original_name, mime_type, size_bytes, telegram_file_id, disk_path, storage_status FROM files WHERE id = $1",
+    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, disk_path FROM files WHERE id = $1 AND deleted_at IS NULL",
     [record.file_id]
   );
-  if (!fileResult.rows[0]) return null;
-  await codesDb.query("UPDATE download_codes SET download_count = download_count + 1 WHERE id = $1", [record.id]);
-  return fileResult.rows[0];
+  const file = fileResult.rows[0];
+  if (!file) return null;
+
+  const increment = await codesDb.query(
+    "UPDATE download_codes SET download_count = download_count + 1 WHERE id = $1 AND active = TRUE AND (max_downloads IS NULL OR download_count < max_downloads) RETURNING code",
+    [record.id]
+  );
+  if (!increment.rowCount) return null;
+  await filesDb.query("INSERT INTO download_events (file_id, code) VALUES ($1,$2)", [file.id, increment.rows[0].code]);
+  return file;
+}
+
+export async function listUserFiles(ownerTelegramId, limit = 10) {
+  const result = await filesDb.query(
+    `SELECT f.id, f.original_name, f.size_bytes, f.created_at, c.code, c.active, c.download_count
+     FROM files f LEFT JOIN LATERAL (
+       SELECT code, active, download_count FROM codes_lookup_placeholder WHERE file_id = f.id ORDER BY created_at DESC LIMIT 1
+     ) c ON TRUE
+     WHERE f.owner_telegram_id = $1 AND f.deleted_at IS NULL
+     ORDER BY f.created_at DESC LIMIT $2`.replace("codes_lookup_placeholder", "files"),
+    [ownerTelegramId, limit]
+  );
+  return result.rows;
+}
+
+export async function deleteUserFile(ownerTelegramId, code) {
+  const codeResult = await codesDb.query("SELECT file_id FROM download_codes WHERE code = $1 AND active = TRUE", [String(code)]);
+  const fileId = codeResult.rows[0]?.file_id;
+  if (!fileId) return false;
+  const owned = await filesDb.query(
+    "UPDATE files SET deleted_at = NOW() WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL RETURNING id",
+    [fileId, ownerTelegramId]
+  );
+  if (!owned.rowCount) return false;
+  await codesDb.query("UPDATE download_codes SET active = FALSE WHERE code = $1", [String(code)]);
+  return true;
+}
+
+export async function isAdmin(telegramId) {
+  const result = await filesDb.query("SELECT 1 FROM admins WHERE telegram_id = $1", [telegramId]);
+  return Boolean(result.rowCount);
+}
+
+export async function claimFirstAdmin(telegramId, suppliedSecret) {
+  const expected = tokenDigest(process.env.APP_SECRET);
+  const actual = tokenDigest(suppliedSecret);
+  if (!safeEqual(expected, actual)) return false;
+  const result = await filesDb.query(
+    `INSERT INTO admins (telegram_id, role)
+     SELECT $1, 'owner' WHERE NOT EXISTS (SELECT 1 FROM admins)
+     ON CONFLICT (telegram_id) DO NOTHING RETURNING telegram_id`,
+    [telegramId]
+  );
+  return Boolean(result.rowCount) || await isAdmin(telegramId);
+}
+
+export async function getAdminStats() {
+  const [files, users, downloads, storage] = await Promise.all([
+    filesDb.query("SELECT COUNT(*)::bigint AS count FROM files WHERE deleted_at IS NULL"),
+    filesDb.query("SELECT COUNT(DISTINCT owner_telegram_id)::bigint AS count FROM files WHERE deleted_at IS NULL"),
+    filesDb.query("SELECT COUNT(*)::bigint AS count FROM download_events"),
+    filesDb.query("SELECT COALESCE(SUM(size_bytes),0)::bigint AS bytes FROM files WHERE deleted_at IS NULL")
+  ]);
+  return { files: files.rows[0].count, users: users.rows[0].count, downloads: downloads.rows[0].count, bytes: storage.rows[0].bytes };
+}
+
+export async function getPublicBaseUrl() {
+  const result = await filesDb.query("SELECT setting_value FROM app_settings WHERE setting_key = 'public_base_url'");
+  const configured = result.rows[0]?.setting_value;
+  const railway = process.env.RAILWAY_PUBLIC_DOMAIN;
+  return (configured || (railway ? `https://${railway}` : "")).replace(/\/$/, "");
+}
+
+export async function setPublicBaseUrl(url) {
+  await filesDb.query(
+    `INSERT INTO app_settings (setting_key, setting_value) VALUES ('public_base_url',$1)
+     ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+    [url.replace(/\/$/, "")]
+  );
 }
