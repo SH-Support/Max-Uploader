@@ -12,7 +12,7 @@ export async function registerFile({ ownerTelegramId, originalName, mimeType = n
   );
 
   try {
-    const passwordHash = await hashPassword(password);
+    const passwordHash = password ? await hashPassword(password) : null;
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const code = generateEightDigitCode();
       try {
@@ -68,7 +68,7 @@ export async function getDownloadRecord(code, password) {
   if (!record) return null;
   if (record.expires_at && new Date(record.expires_at) <= new Date()) return null;
   if (record.max_downloads !== null && Number(record.download_count) >= Number(record.max_downloads)) return null;
-  if (!(await verifyPassword(password, record.password_hash))) return null;
+  if (record.password_hash && !(await verifyPassword(password, record.password_hash))) return null;
 
   const fileResult = await filesDb.query(
     "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, disk_path FROM files WHERE id = $1 AND deleted_at IS NULL",
@@ -226,4 +226,22 @@ export async function setOwnedFileLimits(ownerTelegramId, code, days, maxDownloa
     [String(code), days, maxDownloads]
   );
   return true;
+}
+
+export async function getJoinSettings() {
+  const result = await filesDb.query("SELECT setting_value FROM app_settings WHERE setting_key = 'required_channel'");
+  return { channel: result.rows[0]?.setting_value || null };
+}
+
+export async function setJoinChannel(channel) {
+  const value = String(channel || "").trim();
+  if (!value) {
+    await filesDb.query("DELETE FROM app_settings WHERE setting_key = 'required_channel'");
+    return;
+  }
+  await filesDb.query(
+    `INSERT INTO app_settings (setting_key, setting_value) VALUES ('required_channel',$1)
+     ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+    [value]
+  );
 }
