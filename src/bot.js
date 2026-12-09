@@ -649,7 +649,12 @@ export function createBot(token) {
       }
       const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? `photo-${Date.now()}.jpg`;
       let batch = pendingUploads.get(ctx.from.id);
-      if (!batch || batch.stage !== "collecting") {
+      if (batch && batch.stage !== "collecting") {
+        await fs.unlink(diskPath).catch(() => {});
+        diskPath = null;
+        return ctx.reply("ابتدا فرایند مجموعه فعلی را تمام کنید؛ سپس مجموعه جدیدی بسازید.");
+      }
+      if (!batch) {
         batch = { files: [], stage: "collecting" };
         pendingUploads.set(ctx.from.id, batch);
       }
