@@ -57,3 +57,41 @@ export async function runBackup() {
     throw error;
   }
 }
+
+export async function restoreLatestBackup() {
+  const entries = (await fs.readdir(BACKUP_DIR, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .sort((a, b) => b.name.localeCompare(a.name));
+  if (!entries.length) throw new Error("No backup is available");
+  const folder = path.join(BACKUP_DIR, entries[0].name);
+  const codesDump = path.join(folder, "codes.dump");
+  const filesDump = path.join(folder, "files.dump");
+  const uploadsArchive = path.join(folder, "uploads.tar.gz");
+  await Promise.all([fs.access(codesDump), fs.access(filesDump), fs.access(uploadsArchive)]);
+
+  const temp = path.join(STORAGE_DIR, `restore-${Date.now()}`);
+  await fs.mkdir(temp, { recursive: true });
+  try {
+    await execFileAsync("tar", ["-xzf", uploadsArchive, "-C", temp], { maxBuffer: 10 * 1024 * 1024 });
+    const restoreDb = async (connectionString, dumpPath) => {
+      const db = connectionParts(connectionString);
+      await execFileAsync("pg_restore", [
+        "--clean", "--if-exists", "--no-owner", "--no-privileges", "--exit-on-error",
+        "--host", db.host, "--port", db.port, "--username", db.user,
+        "--dbname", db.database, dumpPath
+      ], {
+        env: { ...process.env, PGPASSWORD: db.password, PGSSLMODE: process.env.PGSSLMODE || "require" },
+        maxBuffer: 10 * 1024 * 1024
+      });
+    };
+    await restoreDb(process.env.DATABASE_URL, codesDump);
+    await restoreDb(process.env.STORAGE_DATABASE_URL, filesDump);
+    const restoredUploads = path.join(temp, "uploads");
+    await fs.rm(path.join(STORAGE_DIR, "uploads"), { recursive: true, force: true });
+    await fs.rename(restoredUploads, path.join(STORAGE_DIR, "uploads"));
+    console.warn(`[restore] restored backup: ${folder}`);
+    return folder;
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
+}
