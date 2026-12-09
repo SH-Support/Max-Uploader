@@ -4,7 +4,7 @@ import rateLimit from "express-rate-limit";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { getDownloadRecord, consumeUploadSession, registerFile } from "./services.js";
+import { getDownloadRecord, consumeUploadSession, registerFile, getPublicBaseUrl } from "./services.js";
 import { generateFilePassword } from "./security.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
@@ -65,9 +65,11 @@ export function createDownloadServer() {
           diskPath: req.file.path,
           password
         });
+        const base = await getPublicBaseUrl();
+        const downloadLink = base ? `${base}/d/${saved.code}` : "دامنه عمومی تنظیم نشده است";
         res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <body style="font-family:Tahoma,sans-serif;max-width:520px;margin:10vh auto;padding:24px"><h2>✅ آپلود کامل شد</h2>
-        <p>کد: <b>${saved.code}</b></p><p>رمز: <b>${escapeHtml(password)}</b></p><p>این اطلاعات را ذخیره کنید؛ رمز دوباره نمایش داده نمی‌شود.</p></body></html>`);
+        <p>کد: <b>${saved.code}</b></p><p>رمز: <b>${escapeHtml(password)}</b></p><p>لینک: <a href="${escapeHtml(downloadLink)}">${escapeHtml(downloadLink)}</a></p><p>این اطلاعات را ذخیره کنید؛ رمز دوباره نمایش داده نمی‌شود.</p></body></html>`);
       } catch (caught) {
         await fs.unlink(req.file.path).catch(() => {});
         next(caught);
