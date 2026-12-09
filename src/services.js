@@ -154,7 +154,7 @@ export async function getDownloadRecord(code, password) {
   if (record.password_hash && !(await verifyPassword(password, record.password_hash))) return null;
 
   const fileResult = await filesDb.query(
-    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path, storage_id, object_key, sha256 FROM files WHERE id = $1 AND deleted_at IS NULL",
+    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_type, disk_path, storage_id, object_key, sha256 FROM files WHERE id = $1 AND deleted_at IS NULL",
     [record.file_id]
   );
   const file = fileResult.rows[0];
@@ -186,7 +186,7 @@ export async function listUserFiles(ownerTelegramId, limit = 10) {
 
 export async function getOwnedFile(ownerTelegramId, fileId) {
   const result = await filesDb.query(
-    "SELECT id, original_name, mime_type, size_bytes, telegram_file_id, disk_path, storage_id, object_key, sha256 FROM files WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL",
+    "SELECT id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_type, disk_path, storage_id, object_key, sha256 FROM files WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL",
     [String(fileId), ownerTelegramId]
   );
   return result.rows[0] || null;
