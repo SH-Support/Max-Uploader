@@ -1,14 +1,22 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import { storeFileFromPath } from "./storage.js";
 import { codesDb, filesDb } from "./db.js";
 import { generateEightDigitCode, hashPassword, verifyPassword, makeToken, tokenDigest, safeEqual } from "./security.js";
 
 export async function registerFile({ ownerTelegramId, originalName, mimeType = null, sizeBytes, telegramFileId = null, telegramFileUniqueId = null, diskPath, password }) {
-  if (!diskPath) throw new Error("A persistent disk copy is required before sharing a file");
+  if (!diskPath) throw new Error("A temporary file is required before registering a file");
+  const stored = await storeFileFromPath(diskPath, { mimeType });
+  if (Number(stored.sizeBytes) !== Number(sizeBytes)) throw new Error("Uploaded file size does not match the Telegram metadata");
   const id = randomUUID();
+  const legacyDiskPath = stored.storageId ? null : diskPath;
   await filesDb.query(
-    `INSERT INTO files (id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_unique_id, disk_path, storage_status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'stored')`,
-    [id, ownerTelegramId, originalName, mimeType, sizeBytes, telegramFileId, telegramFileUniqueId, diskPath]
+    `INSERT INTO files
+     (id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, telegram_file_unique_id,
+      disk_path, storage_id, object_key, sha256, storage_status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'stored')`,
+    [id, ownerTelegramId, originalName, mimeType, sizeBytes, telegramFileId, telegramFileUniqueId,
+      legacyDiskPath, stored.storageId, stored.objectKey, stored.sha256]
   );
 
   try {
@@ -20,6 +28,7 @@ export async function registerFile({ ownerTelegramId, originalName, mimeType = n
           "INSERT INTO download_codes (code, file_id, password_hash) VALUES ($1,$2,$3)",
           [code, id, passwordHash]
         );
+        if (stored.storageId) await fs.unlink(diskPath).catch(() => {});
         return { id, code };
       } catch (error) {
         if (error.code !== "23505") throw error;
@@ -100,7 +109,7 @@ export async function getDownloadBundleRecord(code, password = null) {
   );
   if (!increment.rowCount) return null;
   const files = await filesDb.query(
-    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path FROM files WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL",
+    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path, storage_id, object_key, sha256 FROM files WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL",
     [bundle.file_ids]
   );
   if (files.rowCount !== bundle.file_ids.length) return null;
@@ -145,7 +154,7 @@ export async function getDownloadRecord(code, password) {
   if (record.password_hash && !(await verifyPassword(password, record.password_hash))) return null;
 
   const fileResult = await filesDb.query(
-    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path FROM files WHERE id = $1 AND deleted_at IS NULL",
+    "SELECT id, owner_telegram_id, original_name, mime_type, size_bytes, telegram_file_id, disk_path, storage_id, object_key, sha256 FROM files WHERE id = $1 AND deleted_at IS NULL",
     [record.file_id]
   );
   const file = fileResult.rows[0];
@@ -177,7 +186,7 @@ export async function listUserFiles(ownerTelegramId, limit = 10) {
 
 export async function getOwnedFile(ownerTelegramId, fileId) {
   const result = await filesDb.query(
-    "SELECT id, original_name, mime_type, size_bytes, telegram_file_id, disk_path FROM files WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL",
+    "SELECT id, original_name, mime_type, size_bytes, telegram_file_id, disk_path, storage_id, object_key, sha256 FROM files WHERE id = $1 AND owner_telegram_id = $2 AND deleted_at IS NULL",
     [String(fileId), ownerTelegramId]
   );
   return result.rows[0] || null;
