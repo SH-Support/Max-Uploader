@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds, getDownloadCodeInfo, getDownloadRecord, registerDownloadBundle, getDownloadBundleRecord } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
+import { getObjectReadStream } from "./storage.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
 const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 : 20 * 1024 * 1024;
@@ -55,6 +56,20 @@ export function createBot(token) {
 حذف خودکار فایل دریافتی کاربران: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}`, { reply_markup: keyboard });
   }
 
+  async function sendStoredFile(ctx, file) {
+    if (file.storage_id && file.object_key) {
+      const body = await getObjectReadStream(file.storage_id, file.object_key);
+      return ctx.api.sendDocument(ctx.chat.id, new InputFile(body, file.original_name), { caption: file.original_name });
+    }
+    if (file.disk_path) {
+      return ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+    }
+    if (file.telegram_file_id) {
+      return ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
+    }
+    throw new Error(`Stored file missing: ${file.original_name}`);
+  }
+
   async function isMember(ctx, channel) {
     try { const member = await ctx.api.getChatMember(channel, ctx.from.id); return ["creator", "administrator", "member"].includes(member.status) || (member.status === "restricted" && member.is_member); } catch (error) { console.error("[join-check]", error.message); return false; }
   }
@@ -93,13 +108,7 @@ export function createBot(token) {
       try {
         const sentMessages = [];
         for (const file of bundleFiles) {
-          if (file.disk_path) {
-            sentMessages.push(await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name }));
-          } else if (file.telegram_file_id) {
-            sentMessages.push(await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name }));
-          } else {
-            throw new Error(`Stored file missing: ${file.original_name}`);
-          }
+          sentMessages.push(await sendStoredFile(ctx, file));
         }
         if (!(await isAdmin(ctx.from.id))) {
           const deleteAfter = await getAutoDeleteSeconds();
@@ -125,14 +134,7 @@ export function createBot(token) {
     }
     try {
       let sentFile;
-      if (file.disk_path) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
-      } else if (file.telegram_file_id) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
-      } else {
-        await ctx.reply("❌ فایل در فضای ذخیره‌سازی پیدا نشد.");
-        return false;
-      }
+      sentFile = await sendStoredFile(ctx, file);
       if (!(await isAdmin(ctx.from.id))) {
         const deleteAfter = await getAutoDeleteSeconds();
         if (deleteAfter > 0) {
@@ -370,13 +372,7 @@ export function createBot(token) {
     if (!file) return ctx.reply("این فایل دیگر در دسترس نیست.");
     try {
       await ctx.reply("⏳ در حال آماده‌سازی فایل در تلگرام...");
-      if (file.disk_path) {
-        await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
-      } else if (file.telegram_file_id) {
-        await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
-      } else {
-        return ctx.reply("نسخه قابل دریافت این فایل پیدا نشد.");
-      }
+      await sendStoredFile(ctx, file);
       await returnToMainMenu(ctx, "✅ فایل در همین گفت‌وگوی تلگرام ارسال شد.");
     } catch (error) {
       console.error("[telegram-file-delivery]", error);
