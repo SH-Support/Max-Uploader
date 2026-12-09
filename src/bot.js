@@ -40,7 +40,7 @@ export function createBot(token) {
     if (await isMember(ctx, channel)) return next();
     const username = channel.startsWith("@") ? channel.slice(1) : "";
     const link = username ? `https://t.me/${username}` : "";
-    const k = new Keyboard().text("🔄 بررسی عضویت").resized().persistent();
+    const k = new Keyboard().text("🔄 بررسی عضویت").resized();
     await ctx.reply(`🔒 برای استفاده از ربات ابتدا عضو کانال زیر شوید:\n${link || channel}\n\nپس از عضویت، دکمه «بررسی عضویت» را بزنید.`, { reply_markup: k });
   });
 
@@ -121,7 +121,7 @@ export function createBot(token) {
       .text("📊 آمار من").text("💎 حساب ویژه").row()
       .text("⚙️ تنظیمات").text("💬 پشتیبانی").row()
       .text("🛠 مدیریت ربات");
-    await ctx.reply("👋 پنل مدیریت Max Uploader\n\nبرای آپلود فایل، آن را همین‌جا ارسال کنید.", { reply_markup: keyboard.resized().persistent() });
+    await ctx.reply("👋 پنل مدیریت Max Uploader\n\nبرای آپلود فایل، آن را همین‌جا ارسال کنید.", { reply_markup: keyboard.resized() });
   });
 
   bot.callbackQuery("new_upload", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("فایل را مستقیماً در همین گفت‌وگوی تلگرام ارسال کنید."); });
@@ -154,7 +154,7 @@ export function createBot(token) {
       .text("🔕 غیرفعال‌سازی عضویت").row()
       .text("🧹 تنظیم حذف خودکار پیام‌ها").row()
       .text("🔄 مشاهده وضعیت").row()
-      .text("🏠 منوی اصلی").resized().persistent();
+      .text("🏠 منوی اصلی").resized();
     await ctx.reply(`⚙️ تنظیمات ربات
 
 کانال عضویت اجباری: ${channel || "خاموش"}
@@ -171,7 +171,7 @@ export function createBot(token) {
       .text("۳۰ ثانیه").text("۶۰ ثانیه").row()
       .text("۱۲۰ ثانیه").row()
       .text("🔕 خاموش کردن حذف خودکار").row()
-      .text("↩️ بازگشت به تنظیمات").resized().persistent();
+      .text("↩️ بازگشت به تنظیمات").resized();
     await ctx.reply(`🧹 حذف خودکار پیام‌ها
 
 زمان فعلی: ${current ? current + " ثانیه" : "خاموش"}
@@ -202,7 +202,7 @@ export function createBot(token) {
       .text("🔕 غیرفعال‌سازی عضویت").row()
       .text("🧹 تنظیم حذف خودکار پیام‌ها").row()
       .text("🔄 مشاهده وضعیت").row()
-      .text("🏠 منوی اصلی").resized().persistent();
+      .text("🏠 منوی اصلی").resized();
     await ctx.reply(`⚙️ تنظیمات ربات
 
 کانال عضویت اجباری: ${channel || "خاموش"}
@@ -212,7 +212,7 @@ export function createBot(token) {
   bot.hears("📨 انتخاب کانال عضویت", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     pendingJoinSetup.set(ctx.from.id, { stage: "await_channel" });
-    const k = new Keyboard().text("❌ لغو تنظیم کانال").resized().persistent();
+    const k = new Keyboard().text("❌ لغو تنظیم کانال").resized();
     await ctx.reply("برای انتخاب کانال، یک پیام یا پست را از همان کانال برای ربات فوروارد کنید. سپس ربات دسترسی مدیریتی خود را بررسی می‌کند.", { reply_markup: k });
   });
 
@@ -225,7 +225,7 @@ export function createBot(token) {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     await setJoinChannel(null);
     pendingJoinSetup.delete(ctx.from.id);
-    const k = new Keyboard().text("📨 انتخاب کانال عضویت").row().text("🏠 منوی اصلی").resized().persistent();
+    const k = new Keyboard().text("📨 انتخاب کانال عضویت").row().text("🏠 منوی اصلی").resized();
     await ctx.reply("✅ عضویت اجباری غیرفعال شد.", { reply_markup: k });
   });
 
@@ -241,7 +241,7 @@ export function createBot(token) {
     if (!pending || pending.stage !== "confirm") return ctx.reply("کانالی برای تأیید وجود ندارد.");
     await setJoinChannel(pending.channel);
     pendingJoinSetup.delete(ctx.from.id);
-    const k = new Keyboard().text("📨 انتخاب کانال عضویت").row().text("🔕 غیرفعال‌سازی عضویت").row().text("🏠 منوی اصلی").resized().persistent();
+    const k = new Keyboard().text("📨 انتخاب کانال عضویت").row().text("🔕 غیرفعال‌سازی عضویت").row().text("🏠 منوی اصلی").resized();
     await ctx.reply(`✅ کانال عضویت اجباری تنظیم شد.\\nکانال: ${pending.label}`, { reply_markup: k });
   });
 
@@ -270,7 +270,7 @@ export function createBot(token) {
       }
       const channelValue = origin.chat.username ? `@${origin.chat.username}` : channelId;
       pendingJoinSetup.set(ctx.from.id, { stage: "confirm", channel: channelValue, label });
-      const k = new Keyboard().text("✅ تأیید کانال").row().text("↩️ انتخاب مجدد").text("❌ لغو تنظیم کانال").resized().persistent();
+      const k = new Keyboard().text("✅ تأیید کانال").row().text("↩️ انتخاب مجدد").text("❌ لغو تنظیم کانال").resized();
       await ctx.reply(`کانال شناسایی شد:
 
 📢 ${label}
@@ -296,7 +296,7 @@ export function createBot(token) {
     filePicker.set(ctx.from.id, rows.map(row => row.id));
     const k = new Keyboard();
     rows.forEach((row, index) => k.text(`📥 دریافت ${index + 1}`).row());
-    k.text("🏠 منوی اصلی").resized().persistent();
+    k.text("🏠 منوی اصلی").resized();
     const lines = rows.map((row, index) => `${index + 1}. ${row.original_name} — ${formatBytes(row.size_bytes)}`);
     await ctx.reply(`📁 فایل‌های شما\n\n${lines.join("\n")}\n\nبرای دریافت، دکمه شماره فایل را بزنید:`, { reply_markup: k });
   });
@@ -336,7 +336,7 @@ export function createBot(token) {
       .text("📊 آمار من").text("💎 حساب ویژه").row()
       .text("⚙️ تنظیمات").text("💬 پشتیبانی");
     if (await isAdmin(ctx.from.id)) k.row().text("🛠 مدیریت ربات");
-    await ctx.reply("🏠 منوی اصلی", { reply_markup: k.resized().persistent() });
+    await ctx.reply("🏠 منوی اصلی", { reply_markup: k.resized() });
   });
   bot.hears("🛠 مدیریت ربات", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
@@ -344,7 +344,7 @@ export function createBot(token) {
     const k = new Keyboard().text("📊 آمار کلی").text("💾 تهیه بکاپ").row()
       .text("👥 مدیریت کاربران").text("⭐ کاربران ویژه").row()
       .text("🔗 مدیریت لینک‌ها").text("⚙️ تنظیمات ربات").row()
-      .text("🏠 منوی اصلی").resized().persistent();
+      .text("🏠 منوی اصلی").resized();
     await ctx.reply(`🛠 مدیریت Max Uploader\nکاربران: ${s.users}\nفایل‌ها: ${s.files}\nدانلودها: ${s.downloads}\nفضا: ${formatBytes(s.bytes)}`, { reply_markup: k });
   });
   bot.hears("📊 آمار کلی", async (ctx) => {
@@ -399,7 +399,7 @@ export function createBot(token) {
       .text("📊 آمار کلی").text("💾 تهیه بکاپ").row()
       .text("👥 مدیریت کاربران").text("⭐ کاربران ویژه").row()
       .text("🔗 مدیریت لینک‌ها").text("⚙️ تنظیمات ربات").row()
-      .text("🏠 منوی اصلی").resized().persistent();
+      .text("🏠 منوی اصلی").resized();
     await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}`, { reply_markup: keyboard });
   });
 
