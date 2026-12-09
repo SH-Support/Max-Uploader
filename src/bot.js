@@ -47,6 +47,17 @@ export function createBot(token) {
     await ctx.reply(`📁 آخرین فایل‌های شما:\n\n${lines.join("\n\n")}\n\nبرای حذف یک فایل: /delete کد۸رقمی`);
   });
 
+  bot.callbackQuery("admin_menu", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const stats = await getAdminStats();
+    const keyboard = new InlineKeyboard()
+      .text("📊 آمار", "admin_stats").row()
+      .text("💾 تهیه بکاپ", "admin_backup").row()
+      .text("⚙️ راهنمای تنظیمات", "admin_help");
+    await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}`, { reply_markup: keyboard });
+  });
+
   bot.command("upload", async (ctx) => {
     if (ctx.chat.type !== "private") return;
     const token = await createUploadSession(ctx.from.id);
