@@ -48,7 +48,7 @@ export function createBot(token) {
   bot.use(async (ctx, next) => {
     if (!ctx.from || await isAdmin(ctx.from.id)) return next();
     const text = ctx.message?.text || "";
-    if (text === "/start" || text.startsWith("/start ") || pendingDownloadPasswords.has(ctx.from.id)) return next();
+    if (text === "/start" || text.startsWith("/start ") || text === "🔄 بررسی عضویت" || pendingDownloadPasswords.has(ctx.from.id)) return next();
     if (ctx.callbackQuery) {
       await ctx.answerCallbackQuery({ text: "برای دریافت فایل، لینک اختصاصی را باز کنید." }).catch(() => {});
       return;
@@ -89,6 +89,14 @@ export function createBot(token) {
       return false;
     }
   }
+
+  bot.hears("🔄 بررسی عضویت", async (ctx) => {
+    const { channel } = await getJoinSettings();
+    if (!channel || await isMember(ctx, channel)) {
+      return ctx.reply("✅ عضویت تأیید شد. حالا دوباره روی لینک دریافت فایل بزنید.");
+    }
+    return ctx.reply("❌ هنوز عضویت شما در کانال تأیید نشده است. ابتدا عضو کانال شوید و دوباره بررسی کنید.");
+  });
 
   bot.command("start", async (ctx) => {
     if (ctx.chat.type !== "private") return ctx.reply("برای دریافت فایل، ربات را در گفت‌وگوی خصوصی باز کنید.");
