@@ -48,7 +48,7 @@ export function createBot(token) {
   bot.use(async (ctx, next) => {
     if (!ctx.from || await isAdmin(ctx.from.id)) return next();
     const text = ctx.message?.text || "";
-    if (/^\\/start(?:\\s|$)/.test(text) || pendingDownloadPasswords.has(ctx.from.id)) return next();
+    if (text === "/start" || text.startsWith("/start ") || pendingDownloadPasswords.has(ctx.from.id)) return next();
     if (ctx.callbackQuery) {
       await ctx.answerCallbackQuery({ text: "برای دریافت فایل، لینک اختصاصی را باز کنید." }).catch(() => {});
       return;
@@ -93,9 +93,10 @@ export function createBot(token) {
   bot.command("start", async (ctx) => {
     if (ctx.chat.type !== "private") return ctx.reply("برای دریافت فایل، ربات را در گفت‌وگوی خصوصی باز کنید.");
     const payload = String(ctx.match || "").trim();
-    const match = payload.match(/^d_(\\d{8})$/);
-    if (match) {
-      const code = match[1];
+    const candidateCode = payload.startsWith("d_") ? payload.slice(2) : "";
+    const validCode = candidateCode.length === 8 && [...candidateCode].every((char) => char >= "0" && char <= "9");
+    if (validCode) {
+      const code = candidateCode;
       const info = await getDownloadCodeInfo(code);
       if (!info) return ctx.reply("❌ این لینک نامعتبر، منقضی یا غیرفعال است.");
       if (info.requiresPassword) {
