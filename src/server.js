@@ -37,8 +37,10 @@ export function createDownloadServer() {
 
   app.get("/health", (_req, res) => res.status(200).json({ ok: true, service: "max-uploader" }));
 
-  app.get("/upload/:token", async (req, res) => {
-    if (!(await isUploadSessionValid(req.params.token))) return res.status(410).send("لینک آپلود منقضی یا استفاده شده است.");
+  app.get("/upload/:token", async (req, res, next) => {
+    try {
+      if (!(await isUploadSessionValid(req.params.token))) return res.status(410).send("لینک آپلود منقضی یا استفاده شده است.");
+    } catch (error) { return next(error); }
     res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>آپلود فایل</title>
     <body style="font-family:Tahoma,sans-serif;max-width:520px;margin:10vh auto;padding:24px;background:#101827;color:#f8fafc">
     <h2>📤 آپلود فایل تا ۵ گیگابایت</h2><p>این لینک یک‌بارمصرف است و تا ۳۰ دقیقه اعتبار دارد.</p>
@@ -48,7 +50,9 @@ export function createDownloadServer() {
   });
 
   app.post("/upload/:token", uploadLimiter, async (req, res, next) => {
-    if (!(await isUploadSessionValid(req.params.token))) return res.status(410).send("لینک آپلود منقضی یا استفاده شده است.");
+    try {
+      if (!(await isUploadSessionValid(req.params.token))) return res.status(410).send("لینک آپلود منقضی یا استفاده شده است.");
+    } catch (error) { return next(error); }
     upload.single("file")(req, res, async (error) => {
       if (error) return next(error);
       if (!req.file) return res.status(400).send("فایلی انتخاب نشده است.");
