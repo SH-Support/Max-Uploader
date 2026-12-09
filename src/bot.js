@@ -48,19 +48,12 @@ export function createBot(token) {
     const keyboard = new Keyboard()
       .text("📤 آپلود فایل").text("📁 فایل‌های من").row()
       .text("📊 آمار من").text("💎 حساب ویژه").row()
-      .text("📊 آمار من").text("💎 حساب ویژه").row()
       .text("⚙️ تنظیمات").text("💬 پشتیبانی");
     if (await isAdmin(ctx.from.id)) keyboard.row().text("🛠 مدیریت ربات");
     await ctx.reply("👋 به Max Uploader خوش آمدید.\n\nاز دکمه‌های پایین صفحه استفاده کنید یا فایل را همین‌جا ارسال کنید.", { reply_markup: keyboard.resized().persistent() });
   });
 
-  bot.callbackQuery("new_upload", async (ctx) => {
-    const token = await createUploadSession(ctx.from.id);
-    const base = await getPublicBaseUrl();
-    await ctx.answerCallbackQuery();
-    if (!base) return ctx.reply("دامنه سرویس هنوز فعال نیست. ابتدا دامنه عمومی را در Railway فعال کنید.");
-    await ctx.reply(`لینک یک‌بارمصرف آپلود (۳۰ دقیقه اعتبار):\n${base}/upload/${token}`);
-  });
+  bot.callbackQuery("new_upload", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("فایل را مستقیماً در همین گفت‌وگوی تلگرام ارسال کنید."); });
 
   bot.callbackQuery("my_files", async (ctx) => {
     await ctx.answerCallbackQuery();
@@ -211,13 +204,10 @@ export function createBot(token) {
     await ctx.reply(`📊 آمار حساب شما\nفایل‌ها: ${s.files}\nحجم: ${formatBytes(s.bytes)}\nدانلودها: ${s.downloads}`);
   });
   bot.hears("💎 حساب ویژه", async (ctx) => ctx.reply(await isPremiumUser(ctx.from.id) ? "⭐ حساب شما ویژه است." : "حساب شما عادی است."));
-  bot.hears("🔗 لینک‌های من", async (ctx) => ctx.reply("برای مشاهده لینک‌ها از بخش «📁 فایل‌های من» استفاده کنید."));
-  bot.hears("🔎 جستجوی فایل", async (ctx) => ctx.reply("برای جستجو فعلاً از فهرست فایل‌های من استفاده کنید."));
   bot.hears("⚙️ تنظیمات", async (ctx) => ctx.reply("وضعیت حساب: /premiumstatus"));
   bot.hears("💬 پشتیبانی", async (ctx) => ctx.reply("برای پشتیبانی با مدیر ربات تماس بگیرید."));
   bot.hears("🏠 منوی اصلی", async (ctx) => {
     const k = new Keyboard().text("📤 آپلود فایل").text("📁 فایل‌های من").row()
-      .text("🔗 لینک‌های من").text("🔎 جستجوی فایل").row()
       .text("📊 آمار من").text("💎 حساب ویژه").row()
       .text("⚙️ تنظیمات").text("💬 پشتیبانی");
     if (await isAdmin(ctx.from.id)) k.row().text("🛠 مدیریت ربات");
@@ -395,9 +385,7 @@ export function createBot(token) {
     const pending = pendingUploads.get(ctx.from.id);
     if (!pending) return ctx.reply("فایل در انتظار تنظیم رمز پیدا نشد. دوباره فایل را ارسال کنید.");
     try {
-      const saved = await registerFile({ ownerTelegramId: ctx.from.id, originalName: pending.originalName, mimeType: pending.mimeType, sizeBytes: pending.size, telegramFileId: pending.telegramFileId, telegramFileUniqueId: pending.telegramFileUniqueId, diskPath: pending.diskPath, password });
-      const base = await getPublicBaseUrl();
-      const link = base ? `${base}/d/${saved.code}` : `کد: ${saved.code} (دامنه هنوز تنظیم نشده)`;
+      await registerFile({ ownerTelegramId: ctx.from.id, originalName: pending.originalName, mimeType: pending.mimeType, sizeBytes: pending.size, telegramFileId: pending.telegramFileId, telegramFileUniqueId: pending.telegramFileUniqueId, diskPath: pending.diskPath, password });
       pendingUploads.delete(ctx.from.id);
       const k = new Keyboard().text("📤 آپلود فایل").text("📁 فایل‌های من").row().text("🏠 منوی اصلی").resized().persistent();
       await ctx.reply(`✅ فایل در ربات ذخیره شد\n\n📄 ${pending.originalName}\n📦 ${formatBytes(pending.size)}\n🔐 رمز: ${password || "بدون رمز"}\n\nبرای دریافت فایل از دکمه «📁 فایل‌های من» استفاده کنید.`, { reply_markup: k });
