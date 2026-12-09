@@ -6,7 +6,7 @@ import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl } from "./services.js";
 import { generateFilePassword } from "./security.js";
-import { runBackup } from "./backup.js";
+import { runBackup, restoreLatestBackup } from "./backup.js";
 
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
 const BOT_API_DOWNLOAD_LIMIT = 20 * 1024 * 1024;
@@ -108,7 +108,7 @@ export function createBot(token) {
   bot.callbackQuery("admin_help", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\\n📦 بکاپ دستی: /backup\\n📊 گزارش: /admin");
+    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\\n📦 بکاپ دستی: /backup\\n♻️ بازیابی: /restore confirm\\n📊 گزارش: /admin");
   });
 
   bot.command("setdomain", async (ctx) => {
@@ -121,6 +121,21 @@ export function createBot(token) {
     }
     await setPublicBaseUrl(parsed.origin);
     await ctx.reply("✅ دامنه لینک‌ها به‌روزرسانی شد.");
+  });
+
+  bot.command("restore", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    if (ctx.match.trim().toLowerCase() !== "confirm") {
+      return ctx.reply("⚠️ بازیابی، اطلاعات فعلی دیتابیس‌ها و فایل‌ها را با آخرین بکاپ جایگزین می‌کند. اگر مطمئن هستید دستور /restore confirm را ارسال کنید.");
+    }
+    await ctx.reply("⏳ بازیابی آغاز شد؛ تا پایان عملیات ربات را متوقف نکنید.");
+    try {
+      const folder = await restoreLatestBackup();
+      await ctx.reply(`✅ بازیابی از بکاپ انجام شد.\\n${folder}`);
+    } catch (error) {
+      console.error("[restore]", error);
+      await ctx.reply("❌ بازیابی ناموفق بود. گزارش خطا در لاگ سرور ثبت شد.");
+    }
   });
 
   bot.command("backup", async (ctx) => {
