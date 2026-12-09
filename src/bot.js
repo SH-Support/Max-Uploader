@@ -520,7 +520,7 @@ export function createBot(token) {
       } else {
         const configuredFileBase = process.env.TELEGRAM_FILE_BASE_URL;
         const fileBase = (configuredFileBase
-          ? configuredFileBase.replace(/\\/$/, "")
+          ? configuredFileBase.replace(/\/$/, "")
           : new URL(process.env.TELEGRAM_API_ROOT || "https://api.telegram.org").origin);
         const response = await fetch(`${fileBase}/file/bot${token}/${telegramFile.file_path}`);
         if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`);
