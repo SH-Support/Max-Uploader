@@ -508,9 +508,10 @@ export function createBot(token) {
 
     const status = await ctx.reply("⏳ در حال دریافت فایل از تلگرام...");
     let diskPath;
+    let telegramFile;
     try {
       await fs.mkdir(path.join(STORAGE_DIR, "uploads"), { recursive: true });
-      const telegramFile = await ctx.api.getFile(media.file_id);
+      telegramFile = await ctx.api.getFile(media.file_id);
       if (!telegramFile.file_path) throw new Error("Telegram did not return file_path");
       diskPath = path.join(STORAGE_DIR, "uploads", `${randomUUID()}.bin`);
       if (path.isAbsolute(telegramFile.file_path)) {
