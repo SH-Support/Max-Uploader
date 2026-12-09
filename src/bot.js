@@ -1,4 +1,4 @@
-import { Bot, InlineKeyboard } from "grammy";
+import { Bot, InlineKeyboard, Keyboard } from "grammy";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -24,11 +24,13 @@ export function createBot(token) {
 
   bot.command("start", async (ctx) => {
     if (ctx.chat.type !== "private") return ctx.reply("برای امنیت، لطفاً ربات را در گفت‌وگوی خصوصی باز کنید.");
-    const keyboard = new InlineKeyboard()
-      .text("📤 آپلود از دستگاه", "new_upload").row()
-      .text("📁 فایل‌های من", "my_files");
-    if (await isAdmin(ctx.from.id)) keyboard.row().text("🛠 مدیریت ربات", "admin_menu");
-    await ctx.reply("👋 به Max Uploader خوش آمدید.\n\nفایل را همین‌جا ارسال کنید یا برای فایل‌های حجیم از گزینه آپلود مستقیم استفاده کنید.", { reply_markup: keyboard });
+    const keyboard = new Keyboard()
+      .text("📤 آپلود فایل").text("📁 فایل‌های من").row()
+      .text("🔗 لینک‌های من").text("🔎 جستجوی فایل").row()
+      .text("📊 آمار من").text("💎 حساب ویژه").row()
+      .text("⚙️ تنظیمات").text("💬 پشتیبانی");
+    if (await isAdmin(ctx.from.id)) keyboard.row().text("🛠 مدیریت ربات");
+    await ctx.reply("👋 به Max Uploader خوش آمدید.\n\nاز دکمه‌های پایین صفحه استفاده کنید یا فایل را همین‌جا ارسال کنید.", { reply_markup: keyboard.resized().persistent() });
   });
 
   bot.callbackQuery("new_upload", async (ctx) => {
@@ -56,6 +58,59 @@ export function createBot(token) {
       .text("💾 تهیه بکاپ", "admin_backup").row()
       .text("⚙️ راهنمای تنظیمات", "admin_help");
     await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}`, { reply_markup: keyboard });
+  });
+
+  bot.hears("📤 آپلود فایل", async (ctx) => {
+    const token = await createUploadSession(ctx.from.id);
+    const base = await getPublicBaseUrl();
+    if (!base) return ctx.reply("دامنه سرویس هنوز فعال نیست. ابتدا دامنه عمومی Railway را فعال کنید.");
+    await ctx.reply(`لینک یک‌بارمصرف آپلود (۳۰ دقیقه اعتبار):\n${base}/upload/${token}`);
+  });
+  bot.hears("📁 فایل‌های من", async (ctx) => {
+    const rows = await listUserFiles(ctx.from.id, 10);
+    if (!rows.length) return ctx.reply("هنوز فایلی ثبت نکرده‌اید.");
+    await ctx.reply(rows.map((row) => `• ${row.original_name}\nکد: ${row.code ?? "—"} | حجم: ${formatBytes(row.size_bytes)} | دانلود: ${row.download_count ?? 0}`).join("\n\n"));
+  });
+  bot.hears("📊 آمار من", async (ctx) => {
+    const s = await getUserStats(ctx.from.id);
+    await ctx.reply(`📊 آمار حساب شما\nفایل‌ها: ${s.files}\nحجم: ${formatBytes(s.bytes)}\nدانلودها: ${s.downloads}`);
+  });
+  bot.hears("💎 حساب ویژه", async (ctx) => ctx.reply(await isPremiumUser(ctx.from.id) ? "⭐ حساب شما ویژه است." : "حساب شما عادی است."));
+  bot.hears("🔗 لینک‌های من", async (ctx) => ctx.reply("برای مشاهده لینک‌ها از بخش «📁 فایل‌های من» استفاده کنید."));
+  bot.hears("🔎 جستجوی فایل", async (ctx) => ctx.reply("برای جستجو فعلاً از فهرست فایل‌های من استفاده کنید."));
+  bot.hears("⚙️ تنظیمات", async (ctx) => ctx.reply("وضعیت حساب: /premiumstatus"));
+  bot.hears("💬 پشتیبانی", async (ctx) => ctx.reply("برای پشتیبانی با مدیر ربات تماس بگیرید."));
+  bot.hears("🏠 منوی اصلی", async (ctx) => {
+    const k = new Keyboard().text("📤 آپلود فایل").text("📁 فایل‌های من").row()
+      .text("🔗 لینک‌های من").text("🔎 جستجوی فایل").row()
+      .text("📊 آمار من").text("💎 حساب ویژه").row()
+      .text("⚙️ تنظیمات").text("💬 پشتیبانی");
+    if (await isAdmin(ctx.from.id)) k.row().text("🛠 مدیریت ربات");
+    await ctx.reply("🏠 منوی اصلی", { reply_markup: k.resized().persistent() });
+  });
+  bot.hears("🛠 مدیریت ربات", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const s = await getAdminStats();
+    const k = new Keyboard().text("📊 آمار کلی").text("💾 تهیه بکاپ").row()
+      .text("👥 مدیریت کاربران").text("⭐ کاربران ویژه").row()
+      .text("🔗 مدیریت لینک‌ها").text("⚙️ تنظیمات ربات").row()
+      .text("🏠 منوی اصلی").resized().persistent();
+    await ctx.reply(`🛠 مدیریت Max Uploader\nکاربران: ${s.users}\nفایل‌ها: ${s.files}\nدانلودها: ${s.downloads}\nفضا: ${formatBytes(s.bytes)}`, { reply_markup: k });
+  });
+  bot.hears("📊 آمار کلی", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const s = await getAdminStats();
+    await ctx.reply(`📊 آمار کلی\nکاربران: ${s.users}\nفایل‌ها: ${s.files}\nدانلودها: ${s.downloads}\nفضا: ${formatBytes(s.bytes)}`);
+  });
+  bot.hears("💾 تهیه بکاپ", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    await ctx.reply("⏳ بکاپ آغاز شد...");
+    try { const folder = await runBackup(); await ctx.reply(`✅ بکاپ ذخیره شد: ${folder}`); }
+    catch (e) { console.error("[backup]", e); await ctx.reply("❌ بکاپ ناموفق بود."); }
+  });
+  bot.hears(["👥 مدیریت کاربران","⭐ کاربران ویژه","🔗 مدیریت لینک‌ها","⚙️ تنظیمات ربات"], async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    await ctx.reply("دستورات مدیریتی: /user، /premium، /unpremium، /revoke، /setdomain");
   });
 
   bot.command("upload", async (ctx) => {
@@ -90,10 +145,11 @@ export function createBot(token) {
   bot.command("admin", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     const stats = await getAdminStats();
-    const keyboard = new InlineKeyboard()
-      .text("📊 آمار", "admin_stats").row()
-      .text("💾 تهیه بکاپ", "admin_backup").row()
-      .text("⚙️ راهنمای تنظیمات", "admin_help");
+    const keyboard = new Keyboard()
+      .text("📊 آمار کلی").text("💾 تهیه بکاپ").row()
+      .text("👥 مدیریت کاربران").text("⭐ کاربران ویژه").row()
+      .text("🔗 مدیریت لینک‌ها").text("⚙️ تنظیمات ربات").row()
+      .text("🏠 منوی اصلی").resized().persistent();
     await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}`, { reply_markup: keyboard });
   });
 
