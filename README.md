@@ -57,10 +57,14 @@ Railway مقدار `PORT` و `RAILWAY_PUBLIC_DOMAIN` را در صورت فعال
 - `/upload`: ساخت لینک آپلود مستقیم
 - `/myfiles`: فهرست آخرین فایل‌ها
 - `/delete 12345678`: حذف فایل و غیرفعال‌سازی لینک
+- `/premiumstatus`: بررسی وضعیت حساب ویژه
+- `/setlimit CODE DAYS MAX_DOWNLOADS`: تنظیم انقضا و سقف دانلود لینک (فقط ویژه)
+- مدیر: `/premium TELEGRAM_ID DAYS` و `/unpremium TELEGRAM_ID` برای مدیریت اشتراک ویژه
 - `/claimadmin YOUR_APP_SECRET`: تعیین مدیر اولیه
 - `/admin`: آمار و منوی مدیریت
 - `/setdomain https://example.com`: تنظیم دامنه لینک‌ها
 - `/backup`: اجرای بکاپ دستی
+- `/restore confirm`: بازیابی آخرین بکاپ با تأیید صریح مدیر؛ این عملیات داده‌های فعلی را جایگزین می‌کند
 
 ## بکاپ
 
