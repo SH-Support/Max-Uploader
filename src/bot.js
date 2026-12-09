@@ -29,7 +29,17 @@ export function createBot(token) {
 
   bot.use(async (ctx, next) => {
     if (!ctx.from || ctx.chat?.type !== "private" || ctx.from.is_bot) return next();
-    if (await isAdmin(ctx.from.id)) return next();\n    const { channel } = await getJoinSettings();\n    if (!channel) return next();\n    const text = ctx.message?.text || "";\n    if (text.startsWith("/claimadmin") || text === "🔄 بررسی عضویت") return next();\n    if (await isMember(ctx, channel)) return next();\n    const username = channel.startsWith("@") ? channel.slice(1) : "";\n    const link = username ? `https://t.me/${username}` : "";\n    const k = new Keyboard().text("🔄 بررسی عضویت").resized().persistent();\n    await ctx.reply(`🔒 برای استفاده از ربات ابتدا عضو کانال زیر شوید:\\n${link || channel}\\n\\nپس از عضویت، دکمه «بررسی عضویت» را بزنید.`, { reply_markup: k });\n  });
+    if (await isAdmin(ctx.from.id)) return next();
+    const { channel } = await getJoinSettings();
+    if (!channel) return next();
+    const text = ctx.message?.text || "";
+    if (text.startsWith("/claimadmin") || text === "🔄 بررسی عضویت") return next();
+    if (await isMember(ctx, channel)) return next();
+    const username = channel.startsWith("@") ? channel.slice(1) : "";
+    const link = username ? `https://t.me/${username}` : "";
+    const k = new Keyboard().text("🔄 بررسی عضویت").resized().persistent();
+    await ctx.reply(`🔒 برای استفاده از ربات ابتدا عضو کانال زیر شوید:\n${link || channel}\n\nپس از عضویت، دکمه «بررسی عضویت» را بزنید.`, { reply_markup: k });
+  });
 
   bot.command("start", async (ctx) => {
     if (ctx.chat.type !== "private") return ctx.reply("برای امنیت، لطفاً ربات را در گفت‌وگوی خصوصی باز کنید.");
