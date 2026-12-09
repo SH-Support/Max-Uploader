@@ -52,18 +52,20 @@ export function createBot(token) {
 
   async function sendStoredFile(ctx, file) {
     const caption = file.original_name || undefined;
-    if (file.telegram_file_id) {
-      const mime = String(file.mime_type || "");
-      const type = file.telegram_file_type || (mime.startsWith("image/") ? "photo" : mime.startsWith("video/") ? "video" : mime.startsWith("audio/") ? "audio" : "document");
-      const method = ({ photo: "sendPhoto", video: "sendVideo", audio: "sendAudio", document: "sendDocument" })[type] || "sendDocument";
+    if (file.telegram_file_id && file.telegram_file_type) {
+      const method = ({ photo: "sendPhoto", video: "sendVideo", audio: "sendAudio", document: "sendDocument" })[file.telegram_file_type] || "sendDocument";
       return ctx.api[method](ctx.chat.id, file.telegram_file_id, { caption });
     }
+    // Older records may not have a media type; prefer their original stored bytes.
     if (file.storage_id && file.object_key) {
       const body = await getObjectReadStream(file.storage_id, file.object_key);
       return ctx.api.sendDocument(ctx.chat.id, new InputFile(body, file.original_name), { caption });
     }
     if (file.disk_path) {
       return ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption });
+    }
+    if (file.telegram_file_id) {
+      return ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption });
     }
     throw new Error(`Stored file missing: ${file.original_name}`);
   }
