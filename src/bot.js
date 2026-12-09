@@ -54,7 +54,7 @@ export function createBot(token) {
       return;
     }
     if (ctx.chat?.type === "private") {
-      await ctx.reply("برای دریافت فایل، فقط لینک اختصاصی دریافت را باز کنید.");
+      await ctx.reply("برای دریافت فایل، فقط لینک اختصاصی دریافت را باز کنید.", { reply_markup: { remove_keyboard: true } });
     }
   });
 
@@ -67,9 +67,9 @@ export function createBot(token) {
     try {
       let sentFile;
       if (file.disk_path) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name, reply_markup: { remove_keyboard: true } });
       } else if (file.telegram_file_id) {
-        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name, reply_markup: { remove_keyboard: true } });
       } else {
         await ctx.reply("❌ فایل در فضای ذخیره‌سازی پیدا نشد.");
         return false;
@@ -106,15 +106,15 @@ export function createBot(token) {
     if (validCode) {
       const code = candidateCode;
       const info = await getDownloadCodeInfo(code);
-      if (!info) return ctx.reply("❌ این لینک نامعتبر، منقضی یا غیرفعال است.");
+      if (!info) return ctx.reply("❌ این لینک نامعتبر، منقضی یا غیرفعال است.", { reply_markup: { remove_keyboard: true } });
       if (info.requiresPassword) {
         pendingDownloadPasswords.set(ctx.from.id, code);
-        return ctx.reply("🔐 این فایل رمز دارد. رمز دریافت را ارسال کنید.");
+        return ctx.reply("🔐 این فایل رمز دارد. رمز دریافت را ارسال کنید.", { reply_markup: { remove_keyboard: true } });
       }
       return deliverDownload(ctx, code);
     }
     if (!(await isAdmin(ctx.from.id))) {
-      return ctx.reply("👋 برای دریافت فایل، لینک اختصاصی دریافت را از فرستنده باز کنید.");
+      return ctx.reply("👋 برای دریافت فایل، لینک اختصاصی دریافت را از فرستنده باز کنید.", { reply_markup: { remove_keyboard: true } });
     }
     const keyboard = new Keyboard()
       .text("📤 آپلود فایل").text("📁 فایل‌های من").row()
