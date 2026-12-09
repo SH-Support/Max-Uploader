@@ -135,7 +135,7 @@ export function createBot(token) {
       return ctx.reply("فرمت: /premium TELEGRAM_ID DAYS");
     }
     const expiresAt = await setPremiumUser(id, days, ctx.from.id);
-    await ctx.reply(`⭐ دسترسی ویژه برای ${id} فعال شد.\\nاعتبار تا: ${new Date(expiresAt).toLocaleString("fa-IR")}`);
+    await ctx.reply(`⭐ دسترسی ویژه برای ${id} فعال شد.\nاعتبار تا: ${new Date(expiresAt).toLocaleString("fa-IR")}`);
   });
 
   bot.command("unpremium", async (ctx) => {
