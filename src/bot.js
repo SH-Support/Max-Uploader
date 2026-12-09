@@ -4,7 +4,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl } from "./services.js";
+import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup, restoreLatestBackup } from "./backup.js";
 
@@ -108,7 +108,23 @@ export function createBot(token) {
   bot.callbackQuery("admin_help", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
-    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\n📦 بکاپ دستی: /backup\n♻️ بازیابی: /restore confirm\n📊 گزارش: /admin");
+    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\n📦 بکاپ دستی: /backup\n♻️ بازیابی: /restore confirm\n👤 بررسی کاربر: /user ID\n🚫 لغو لینک: /revoke CODE\n📊 گزارش: /admin");
+  });
+
+  bot.command("user", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const id = ctx.match.trim();
+    if (!/^\d{5,20}$/.test(id)) return ctx.reply("فرمت: /user TELEGRAM_ID");
+    const stats = await getUserStats(id);
+    await ctx.reply(`👤 گزارش کاربر ${id}\n📁 فایل‌ها: ${stats.files}\n💾 حجم: ${formatBytes(stats.bytes)}\n⬇️ دانلودها: ${stats.downloads}`);
+  });
+
+  bot.command("revoke", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const code = ctx.match.trim();
+    if (!/^\d{8}$/.test(code)) return ctx.reply("فرمت: /revoke 12345678");
+    const revoked = await revokeDownloadCode(code);
+    await ctx.reply(revoked ? "لینک غیرفعال شد." : "کد فعال پیدا نشد.");
   });
 
   bot.command("setdomain", async (ctx) => {
