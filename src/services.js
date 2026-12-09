@@ -156,3 +156,25 @@ export async function setPublicBaseUrl(url) {
     [url.replace(/\/$/, "")]
   );
 }
+
+export async function getUserStats(telegramId) {
+  const [files, downloads] = await Promise.all([
+    filesDb.query(
+      "SELECT COUNT(*)::bigint AS count, COALESCE(SUM(size_bytes),0)::bigint AS bytes FROM files WHERE owner_telegram_id = $1 AND deleted_at IS NULL",
+      [telegramId]
+    ),
+    filesDb.query(
+      "SELECT COUNT(*)::bigint AS count FROM download_events e JOIN files f ON f.id = e.file_id WHERE f.owner_telegram_id = $1",
+      [telegramId]
+    )
+  ]);
+  return { files: files.rows[0].count, bytes: files.rows[0].bytes, downloads: downloads.rows[0].count };
+}
+
+export async function revokeDownloadCode(code) {
+  const result = await codesDb.query(
+    "UPDATE download_codes SET active = FALSE WHERE code = $1 AND active = TRUE RETURNING file_id",
+    [String(code)]
+  );
+  return Boolean(result.rowCount);
+}
