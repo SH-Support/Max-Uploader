@@ -431,19 +431,33 @@ export function createBot(token) {
       await fs.mkdir(path.join(STORAGE_DIR, "uploads"), { recursive: true });
       const telegramFile = await ctx.api.getFile(media.file_id);
       if (!telegramFile.file_path) throw new Error("Telegram did not return file_path");
-      const fileBase = (process.env.TELEGRAM_FILE_BASE_URL || (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org")).replace(/\/$/, "");
-      const response = await fetch(`${fileBase}/file/bot${token}/${telegramFile.file_path}`);
-      if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`);
       diskPath = path.join(STORAGE_DIR, "uploads", `${randomUUID()}.bin`);
-      await pipeline(response.body, createWriteStream(diskPath, { flags: "wx" }));
+      if (path.isAbsolute(telegramFile.file_path)) {
+        // Local Bot API --local returns an absolute path. The bot must share
+        // access to the Local Bot API server's filesystem for this to work.
+        await fs.copyFile(telegramFile.file_path, diskPath);
+      } else {
+        const configuredFileBase = process.env.TELEGRAM_FILE_BASE_URL;
+        const fileBase = (configuredFileBase
+          ? configuredFileBase.replace(/\\/$/, "")
+          : new URL(process.env.TELEGRAM_API_ROOT || "https://api.telegram.org").origin);
+        const response = await fetch(`${fileBase}/file/bot${token}/${telegramFile.file_path}`);
+        if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`);
+        await pipeline(response.body, createWriteStream(diskPath, { flags: "wx" }));
+      }
       const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? "photo";
       pendingUploads.set(ctx.from.id, { diskPath, originalName, mimeType: media.mime_type ?? null, size, telegramFileId: media.file_id, telegramFileUniqueId: media.file_unique_id, awaitingPassword: false });
       const keyboard = new Keyboard().text("🔓 بدون رمز").text("🎲 رمز تصادفی").row().text("✍️ رمز دلخواه").resized().persistent();
       await ctx.api.editMessageText(ctx.chat.id, status.message_id, `✅ فایل دریافت شد: ${originalName}\nحجم: ${formatBytes(size)}\n\nحالا نوع رمز فایل را انتخاب کنید:`, { reply_markup: keyboard });
     } catch (error) {
       if (diskPath) await fs.unlink(diskPath).catch(() => {});
-      console.error("[upload]", error);
-      await ctx.api.editMessageText(ctx.chat.id, status.message_id, "❌ دریافت فایل ناموفق بود. اگر فایل بزرگ است، بررسی کنید Local Bot API به‌درستی تنظیم شده باشد.");
+      console.error("[upload]", { message: error.message, code: error.code, stack: error.stack, filePath: telegramFile?.file_path, apiRootConfigured: Boolean(process.env.TELEGRAM_API_ROOT), fileBaseConfigured: Boolean(process.env.TELEGRAM_FILE_BASE_URL) });
+      const reason = error.code === "ENOENT"
+        ? "مسیر فایل برگشتی از Local Bot API در فضای فایل ربات در دسترس نیست."
+        : error.message?.includes("fetch failed")
+          ? "ارتباط با سرور فایل تلگرام برقرار نشد؛ آدرس API را بررسی کنید."
+          : "خطای داخلی هنگام دریافت یا ذخیره فایل رخ داد.";
+      await ctx.api.editMessageText(ctx.chat.id, status.message_id, `❌ دریافت فایل ناموفق بود.\\nعلت: ${reason}\\nجزئیات در لاگ Railway ثبت شد.`);
     }
   });
 
