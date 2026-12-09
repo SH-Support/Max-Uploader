@@ -63,8 +63,9 @@ export function createBot(token) {
   bot.command("delete", async (ctx) => {
     const code = ctx.match.trim();
     if (!/^\d{8}$/.test(code)) return ctx.reply("فرمت: /delete 12345678");
-    const deleted = await deleteUserFile(ctx.from.id, code);
-    await ctx.reply(deleted ? "فایل حذف و لینک آن غیرفعال شد." : "فایلی با این کد در حساب شما پیدا نشد.");
+    const deletedPath = await deleteUserFile(ctx.from.id, code);
+    if (deletedPath) await fs.unlink(deletedPath).catch((error) => console.error("[delete-file]", error));
+    await ctx.reply(deletedPath ? "فایل حذف و لینک آن غیرفعال شد." : "فایلی با این کد در حساب شما پیدا نشد.");
   });
 
   bot.command("claimadmin", async (ctx) => {
@@ -78,6 +79,32 @@ export function createBot(token) {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     const stats = await getAdminStats();
     await ctx.reply(`🛠 مدیریت Max Uploader\n\n👥 کاربران: ${stats.users}\n📁 فایل‌ها: ${stats.files}\n⬇️ دانلودها: ${stats.downloads}\n💾 فضای مصرفی: ${formatBytes(stats.bytes)}\n\nبرای تنظیم دامنه: /setdomain https://example.com\nبرای بکاپ: /backup`);
+  });
+
+  bot.callbackQuery("admin_stats", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const stats = await getAdminStats();
+    await ctx.reply(`📊 گزارش سامانه\\nکاربران: ${stats.users}\\nفایل‌ها: ${stats.files}\\nدانلودها: ${stats.downloads}\\nفضای مصرفی: ${formatBytes(stats.bytes)}`);
+  });
+
+  bot.callbackQuery("admin_backup", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    await ctx.reply("⏳ تهیه بکاپ آغاز شد...");
+    try {
+      const folder = await runBackup();
+      await ctx.reply(`✅ بکاپ ذخیره شد: ${folder}`);
+    } catch (error) {
+      console.error("[backup]", error);
+      await ctx.reply("❌ تهیه بکاپ ناموفق بود؛ لاگ سرور را بررسی کنید.");
+    }
+  });
+
+  bot.callbackQuery("admin_help", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    await ctx.reply("⚙️ تنظیم دامنه: /setdomain https://example.com\\n📦 بکاپ دستی: /backup\\n📊 گزارش: /admin");
   });
 
   bot.command("setdomain", async (ctx) => {
