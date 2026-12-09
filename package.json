@@ -1,17 +1,21 @@
 {
   "name": "max-uploader",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/index.js && node --check src/bot.js && node --check src/server.js && node --check src/db.js && node --check src/security.js"
+    "check": "node --check src/index.js && node --check src/bot.js && node --check src/server.js && node --check src/db.js && node --check src/security.js && node --check src/services.js && node --check src/backup.js",
+    "test": "node --test"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
     "grammy": "^1.35.0",
+    "multer": "^1.4.5-lts.2",
+    "node-cron": "^3.0.3",
     "pg": "^8.13.1"
   }
 }
