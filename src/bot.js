@@ -25,28 +25,6 @@ function formatBytes(bytes) {
 export function createBot(token) {
   const bot = new Bot(token, process.env.TELEGRAM_API_ROOT ? { client: { apiRoot: process.env.TELEGRAM_API_ROOT } } : {});
 
-  // Apply the administrator-configured auto-delete policy to bot replies only.
-  bot.use(async (ctx, next) => {
-    const originalReply = ctx.reply.bind(ctx);
-    const autoDeleteSeconds = await getAutoDeleteSeconds().catch((error) => {
-      console.error("[auto-delete-setting]", error.message);
-      return 0;
-    });
-    ctx.reply = async (...args) => {
-      const sent = await originalReply(...args);
-      if (autoDeleteSeconds > 0 && sent?.chat?.id && sent?.message_id) {
-        const timer = setTimeout(() => {
-          ctx.api.deleteMessage(sent.chat.id, sent.message_id).catch((error) => {
-            if (error.error_code !== 400) console.error("[auto-delete]", error.message);
-          });
-        }, autoDeleteSeconds * 1000);
-        timer.unref?.();
-      }
-      return sent;
-    };
-    await next();
-  });
-
   async function isMember(ctx, channel) {
     try { const member = await ctx.api.getChatMember(channel, ctx.from.id); return ["creator", "administrator", "member"].includes(member.status) || (member.status === "restricted" && member.is_member); } catch (error) { console.error("[join-check]", error.message); return false; }
   }
@@ -109,7 +87,7 @@ export function createBot(token) {
     await ctx.reply(`⚙️ تنظیمات ربات
 
 کانال عضویت اجباری: ${channel || "خاموش"}
-حذف خودکار پیام‌های ربات: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}
+حذف خودکار فایل دریافتی کاربران: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}
 
 برای تغییر هر گزینه، دکمه مربوطه را انتخاب کنید.`, { reply_markup: k });
   });
@@ -127,7 +105,7 @@ export function createBot(token) {
 
 زمان فعلی: ${current ? current + " ثانیه" : "خاموش"}
 
-این تنظیم فقط پیام‌های ارسالی ربات را حذف می‌کند؛ پیام‌های کاربران و فایل‌های ذخیره‌شده حذف نمی‌شوند.`, { reply_markup: k });
+این تنظیم فقط فایل ارسالی به کاربری را که آن را دریافت می‌کند، پس از زمان انتخاب‌شده حذف می‌کند. پیام‌های مدیران و فایل‌های ذخیره‌شده حذف نمی‌شوند.`, { reply_markup: k });
   });
 
   bot.hears(["۵ ثانیه", "۱۰ ثانیه", "۳۰ ثانیه", "۶۰ ثانیه", "۱۲۰ ثانیه"], async (ctx) => {
@@ -157,7 +135,7 @@ export function createBot(token) {
     await ctx.reply(`⚙️ تنظیمات ربات
 
 کانال عضویت اجباری: ${channel || "خاموش"}
-حذف خودکار پیام‌های ربات: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}`, { reply_markup: k });
+حذف خودکار فایل دریافتی کاربران: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}`, { reply_markup: k });
   });
 
   bot.hears("📨 انتخاب کانال عضویت", async (ctx) => {
@@ -257,22 +235,21 @@ export function createBot(token) {
     if (!file) return ctx.reply("این فایل دیگر در دسترس نیست.");
     try {
       await ctx.reply("⏳ در حال آماده‌سازی فایل در تلگرام...");
+      let sentFile;
       if (file.telegram_file_id) {
-        const sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
-        const deleteAfter = await getAutoDeleteSeconds();
-        if (deleteAfter > 0) {
-          const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sentFile.message_id).catch(() => {}), deleteAfter * 1000);
-          timer.unref?.();
-        }
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
       } else if (file.disk_path) {
-        const sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
-        const deleteAfter = await getAutoDeleteSeconds();
-        if (deleteAfter > 0) {
-          const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sentFile.message_id).catch(() => {}), deleteAfter * 1000);
-          timer.unref?.();
-        }
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
       } else {
         return ctx.reply("نسخه قابل دریافت این فایل پیدا نشد.");
+      }
+      // Never auto-delete files delivered to an administrator.
+      if (!(await isAdmin(ctx.from.id))) {
+        const deleteAfter = await getAutoDeleteSeconds();
+        if (deleteAfter > 0) {
+          const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sentFile.message_id).catch(() => {}), deleteAfter * 1000);
+          timer.unref?.();
+        }
       }
       await ctx.reply("✅ فایل در همین گفت‌وگوی تلگرام ارسال شد.");
     } catch (error) {
