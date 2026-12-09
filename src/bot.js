@@ -4,7 +4,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile } from "./services.js";
+import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
 
@@ -24,6 +24,28 @@ function formatBytes(bytes) {
 
 export function createBot(token) {
   const bot = new Bot(token, process.env.TELEGRAM_API_ROOT ? { client: { apiRoot: process.env.TELEGRAM_API_ROOT } } : {});
+
+  // Apply the administrator-configured auto-delete policy to bot replies only.
+  bot.use(async (ctx, next) => {
+    const originalReply = ctx.reply.bind(ctx);
+    const autoDeleteSeconds = await getAutoDeleteSeconds().catch((error) => {
+      console.error("[auto-delete-setting]", error.message);
+      return 0;
+    });
+    ctx.reply = async (...args) => {
+      const sent = await originalReply(...args);
+      if (autoDeleteSeconds > 0 && sent?.chat?.id && sent?.message_id) {
+        const timer = setTimeout(() => {
+          ctx.api.deleteMessage(sent.chat.id, sent.message_id).catch((error) => {
+            if (error.error_code !== 400) console.error("[auto-delete]", error.message);
+          });
+        }, autoDeleteSeconds * 1000);
+        timer.unref?.();
+      }
+      return sent;
+    };
+    await next();
+  });
 
   async function isMember(ctx, channel) {
     try { const member = await ctx.api.getChatMember(channel, ctx.from.id); return ["creator", "administrator", "member"].includes(member.status) || (member.status === "restricted" && member.is_member); } catch (error) { console.error("[join-check]", error.message); return false; }
@@ -77,16 +99,64 @@ export function createBot(token) {
   bot.hears("⚙️ تنظیمات ربات", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     const { channel } = await getJoinSettings();
+    const autoDeleteSeconds = await getAutoDeleteSeconds();
     const k = new Keyboard()
       .text("📨 انتخاب کانال عضویت").row()
       .text("🔕 غیرفعال‌سازی عضویت").row()
+      .text("🧹 تنظیم حذف خودکار پیام‌ها").row()
       .text("🔄 مشاهده وضعیت").row()
       .text("🏠 منوی اصلی").resized().persistent();
     await ctx.reply(`⚙️ تنظیمات ربات
 
 کانال عضویت اجباری: ${channel || "خاموش"}
+حذف خودکار پیام‌های ربات: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}
 
-برای تنظیم کانال، دکمه «انتخاب کانال عضویت» را بزنید. نیازی به تایپ آیدی یا دستور نیست.`, { reply_markup: k });
+برای تغییر هر گزینه، دکمه مربوطه را انتخاب کنید.`, { reply_markup: k });
+  });
+
+  bot.hears("🧹 تنظیم حذف خودکار پیام‌ها", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const current = await getAutoDeleteSeconds();
+    const k = new Keyboard()
+      .text("۵ ثانیه").text("۱۰ ثانیه").row()
+      .text("۳۰ ثانیه").text("۶۰ ثانیه").row()
+      .text("۱۲۰ ثانیه").row()
+      .text("🔕 خاموش کردن حذف خودکار").row()
+      .text("↩️ بازگشت به تنظیمات").resized().persistent();
+    await ctx.reply(`🧹 حذف خودکار پیام‌ها
+
+زمان فعلی: ${current ? current + " ثانیه" : "خاموش"}
+
+این تنظیم فقط پیام‌های ارسالی ربات را حذف می‌کند؛ پیام‌های کاربران و فایل‌های ذخیره‌شده حذف نمی‌شوند.`, { reply_markup: k });
+  });
+
+  bot.hears(["۵ ثانیه", "۱۰ ثانیه", "۳۰ ثانیه", "۶۰ ثانیه", "۱۲۰ ثانیه"], async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const seconds = Number(ctx.message.text.replace(/[^0-9]/g, ""));
+    await setAutoDeleteSeconds(seconds);
+    await ctx.reply(`✅ حذف خودکار پیام‌های ربات روی ${seconds} ثانیه تنظیم شد.`);
+  });
+
+  bot.hears("🔕 خاموش کردن حذف خودکار", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    await setAutoDeleteSeconds(0);
+    await ctx.reply("✅ حذف خودکار پیام‌های ربات خاموش شد.");
+  });
+
+  bot.hears("↩️ بازگشت به تنظیمات", async (ctx) => {
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
+    const { channel } = await getJoinSettings();
+    const autoDeleteSeconds = await getAutoDeleteSeconds();
+    const k = new Keyboard()
+      .text("📨 انتخاب کانال عضویت").row()
+      .text("🔕 غیرفعال‌سازی عضویت").row()
+      .text("🧹 تنظیم حذف خودکار پیام‌ها").row()
+      .text("🔄 مشاهده وضعیت").row()
+      .text("🏠 منوی اصلی").resized().persistent();
+    await ctx.reply(`⚙️ تنظیمات ربات
+
+کانال عضویت اجباری: ${channel || "خاموش"}
+حذف خودکار پیام‌های ربات: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}`, { reply_markup: k });
   });
 
   bot.hears("📨 انتخاب کانال عضویت", async (ctx) => {
