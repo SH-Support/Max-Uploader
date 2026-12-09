@@ -26,6 +26,35 @@ function formatBytes(bytes) {
 export function createBot(token) {
   const bot = new Bot(token, process.env.TELEGRAM_API_ROOT ? { client: { apiRoot: process.env.TELEGRAM_API_ROOT } } : {});
 
+  function mainMenuKeyboard(admin = false) {
+    const keyboard = new Keyboard()
+      .text("📤 آپلود فایل").text("📁 فایل‌های من").row()
+      .text("📊 آمار من").text("💎 حساب ویژه").row()
+      .text("⚙️ تنظیمات").text("💬 پشتیبانی");
+    if (admin) keyboard.row().text("🛠 مدیریت ربات");
+    return keyboard.resized();
+  }
+
+  async function returnToMainMenu(ctx, message = "🏠 منوی اصلی") {
+    const admin = await isAdmin(ctx.from.id);
+    return ctx.reply(message, { reply_markup: mainMenuKeyboard(admin) });
+  }
+
+  async function returnToSettings(ctx, message = "⚙️ تنظیمات ربات") {
+    const { channel } = await getJoinSettings();
+    const autoDeleteSeconds = await getAutoDeleteSeconds();
+    const keyboard = new Keyboard()
+      .text("📨 انتخاب کانال عضویت").row()
+      .text("🔕 غیرفعال‌سازی عضویت").row()
+      .text("🧹 تنظیم حذف خودکار پیام‌ها").row()
+      .text("🔄 مشاهده وضعیت").row()
+      .text("🏠 منوی اصلی").resized();
+    return ctx.reply(`${message}
+
+کانال عضویت اجباری: ${channel || "خاموش"}
+حذف خودکار فایل دریافتی کاربران: ${autoDeleteSeconds ? autoDeleteSeconds + " ثانیه" : "خاموش"}`, { reply_markup: keyboard });
+  }
+
   async function isMember(ctx, channel) {
     try { const member = await ctx.api.getChatMember(channel, ctx.from.id); return ["creator", "administrator", "member"].includes(member.status) || (member.status === "restricted" && member.is_member); } catch (error) { console.error("[join-check]", error.message); return false; }
   }
@@ -214,13 +243,13 @@ export function createBot(token) {
     const secondsByLabel = { "۵ ثانیه": 5, "۱۰ ثانیه": 10, "۳۰ ثانیه": 30, "۶۰ ثانیه": 60, "۱۲۰ ثانیه": 120 };
     const seconds = secondsByLabel[ctx.message.text];
     await setAutoDeleteSeconds(seconds);
-    await ctx.reply(`✅ حذف خودکار پیام‌های ربات روی ${seconds} ثانیه تنظیم شد.`);
+    await returnToSettings(ctx, `✅ حذف خودکار روی ${seconds} ثانیه تنظیم شد.`);
   });
 
   bot.hears("🔕 خاموش کردن حذف خودکار", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     await setAutoDeleteSeconds(0);
-    await ctx.reply("✅ حذف خودکار پیام‌های ربات خاموش شد.");
+    await returnToSettings(ctx, "✅ حذف خودکار خاموش شد.");
   });
 
   bot.hears("↩️ بازگشت به تنظیمات", async (ctx) => {
@@ -248,7 +277,7 @@ export function createBot(token) {
 
   bot.hears("❌ لغو تنظیم کانال", async (ctx) => {
     pendingJoinSetup.delete(ctx.from.id);
-    await ctx.reply("تنظیم کانال لغو شد.");
+    await returnToSettings(ctx, "❌ تنظیم کانال لغو شد.");
   });
 
   bot.hears("🔕 غیرفعال‌سازی عضویت", async (ctx) => {
@@ -262,7 +291,7 @@ export function createBot(token) {
   bot.hears("🔄 مشاهده وضعیت", async (ctx) => {
     if (!(await isAdmin(ctx.from.id))) return ctx.reply("دسترسی ندارید.");
     const { channel } = await getJoinSettings();
-    await ctx.reply(channel ? `✅ عضویت اجباری فعال است.\\nکانال: ${channel}` : "🔕 عضویت اجباری خاموش است.");
+    await returnToSettings(ctx, channel ? `✅ عضویت اجباری فعال است.\\nکانال: ${channel}` : "🔕 عضویت اجباری خاموش است.");
   });
 
   bot.hears("✅ تأیید کانال", async (ctx) => {
@@ -348,7 +377,7 @@ export function createBot(token) {
       } else {
         return ctx.reply("نسخه قابل دریافت این فایل پیدا نشد.");
       }
-      await ctx.reply("✅ فایل در همین گفت‌وگوی تلگرام ارسال شد.");
+      await returnToMainMenu(ctx, "✅ فایل در همین گفت‌وگوی تلگرام ارسال شد.");
     } catch (error) {
       console.error("[telegram-file-delivery]", error);
       await ctx.reply("❌ ارسال فایل در تلگرام ناموفق بود. ممکن است حجم فایل از محدودیت ارسال Bot API بیشتر باشد.");
@@ -358,9 +387,9 @@ export function createBot(token) {
     const s = await getUserStats(ctx.from.id);
     await ctx.reply(`📊 آمار حساب شما\nفایل‌ها: ${s.files}\nحجم: ${formatBytes(s.bytes)}\nدانلودها: ${s.downloads}`);
   });
-  bot.hears("💎 حساب ویژه", async (ctx) => ctx.reply(await isPremiumUser(ctx.from.id) ? "⭐ حساب شما ویژه است." : "حساب شما عادی است."));
-  bot.hears("⚙️ تنظیمات", async (ctx) => ctx.reply("وضعیت حساب: /premiumstatus"));
-  bot.hears("💬 پشتیبانی", async (ctx) => ctx.reply("برای پشتیبانی با مدیر ربات تماس بگیرید."));
+  bot.hears("💎 حساب ویژه", async (ctx) => returnToMainMenu(ctx, await isPremiumUser(ctx.from.id) ? "⭐ حساب شما ویژه است." : "حساب شما عادی است."));
+  bot.hears("⚙️ تنظیمات", async (ctx) => returnToMainMenu(ctx, "وضعیت حساب: /premiumstatus"));
+  bot.hears("💬 پشتیبانی", async (ctx) => returnToMainMenu(ctx, "برای پشتیبانی با مدیر ربات تماس بگیرید."));
   bot.hears("🏠 منوی اصلی", async (ctx) => {
     const k = new Keyboard().text("📤 آپلود فایل").text("📁 فایل‌های من").row()
       .text("📊 آمار من").text("💎 حساب ویژه").row()
@@ -561,7 +590,7 @@ export function createBot(token) {
       for (const file of batch.files) if (!file.registered) await fs.unlink(file.diskPath).catch(() => {});
     }
     pendingUploads.delete(ctx.from.id);
-    return ctx.reply("مجموعه آپلود لغو شد.");
+    return returnToMainMenu(ctx, "❌ مجموعه آپلود لغو شد.");
   });
 
   bot.hears("✅ تأیید فایل‌ها", async (ctx) => {
@@ -608,7 +637,7 @@ export function createBot(token) {
       await ctx.reply(`🎉 مجموعه فایل‌ها با موفقیت ثبت شد.\n📁 تعداد: ${results.length}\n🔐 رمز مشترک: ${password || "بدون رمز"}\n🔢 کد مشترک: ${bundle.code}\n🔗 لینک دریافت همه فایل‌ها:\nhttps://t.me/${username}?start=d_${bundle.code}\n\nبا باز کردن این یک لینک، تمام فایل‌های مجموعه ارسال می‌شوند.`);
     } catch (error) {
       console.error("[register-upload-bundle]", error);
-      await ctx.reply("⚠️ فایل‌ها ثبت شدند، اما ساخت لینک مشترک ناموفق بود. لطفاً دوباره تلاش کنید.");
+      await returnToMainMenu(ctx, "⚠️ فایل‌ها ثبت شدند، اما ساخت لینک مشترک ناموفق بود. لطفاً از مدیریت فایل‌ها بررسی کنید.");
     }
   }
 
