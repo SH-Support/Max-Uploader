@@ -41,6 +41,14 @@ export async function createUploadSession(ownerTelegramId) {
   return token;
 }
 
+export async function isUploadSessionValid(token) {
+  const result = await filesDb.query(
+    "SELECT 1 FROM upload_sessions WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > NOW()",
+    [tokenDigest(token)]
+  );
+  return Boolean(result.rowCount);
+}
+
 export async function consumeUploadSession(token) {
   const result = await filesDb.query(
     `UPDATE upload_sessions SET consumed_at = NOW()
