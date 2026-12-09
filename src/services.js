@@ -236,6 +236,26 @@ export async function setOwnedFileLimits(ownerTelegramId, code, days, maxDownloa
   return true;
 }
 
+export async function getAutoDeleteSeconds() {
+  const result = await filesDb.query("SELECT setting_value FROM app_settings WHERE setting_key = 'auto_delete_seconds'");
+  const seconds = Number(result.rows[0]?.setting_value || 0);
+  return [0, 5, 10, 30, 60, 120].includes(seconds) ? seconds : 0;
+}
+
+export async function setAutoDeleteSeconds(seconds) {
+  const value = Number(seconds);
+  if (![0, 5, 10, 30, 60, 120].includes(value)) throw new Error("Invalid auto-delete interval");
+  if (value === 0) {
+    await filesDb.query("DELETE FROM app_settings WHERE setting_key = 'auto_delete_seconds'");
+    return;
+  }
+  await filesDb.query(
+    `INSERT INTO app_settings (setting_key, setting_value) VALUES ('auto_delete_seconds',$1)
+     ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+    [String(value)]
+  );
+}
+
 export async function getJoinSettings() {
   const result = await filesDb.query("SELECT setting_value FROM app_settings WHERE setting_key = 'required_channel'");
   return { channel: result.rows[0]?.setting_value || null };
