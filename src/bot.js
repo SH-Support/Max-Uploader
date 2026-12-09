@@ -1,17 +1,10 @@
 import { Bot, InlineKeyboard, InputFile, Keyboard } from "grammy";
 import fs from "node:fs/promises";
-import path from "node:path";
-import { pipeline } from "node:stream/promises";
-import { createWriteStream } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds, getDownloadCodeInfo, getDownloadRecord, registerDownloadBundle, getDownloadBundleRecord } from "./services.js";
+import { registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds, getDownloadCodeInfo, getDownloadRecord, registerDownloadBundle, getDownloadBundleRecord } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
 import { getObjectReadStream } from "./storage.js";
 
-const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "/app/storage");
-const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 : 20 * 1024 * 1024;
-const TELEGRAM_SEND_LIMIT = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 : 50 * 1024 * 1024;
 const pendingUploads = new Map();
 const pendingJoinSetup = new Map();
 const filePicker = new Map();
@@ -58,20 +51,19 @@ export function createBot(token) {
   }
 
   async function sendStoredFile(ctx, file) {
+    const caption = file.original_name || undefined;
+    if (file.telegram_file_id) {
+      const mime = String(file.mime_type || "");
+      const type = file.telegram_file_type || (mime.startsWith("image/") ? "photo" : mime.startsWith("video/") ? "video" : mime.startsWith("audio/") ? "audio" : "document");
+      const method = ({ photo: "sendPhoto", video: "sendVideo", audio: "sendAudio", document: "sendDocument" })[type] || "sendDocument";
+      return ctx.api[method](ctx.chat.id, file.telegram_file_id, { caption });
+    }
     if (file.storage_id && file.object_key) {
-      try {
-        const body = await getObjectReadStream(file.storage_id, file.object_key);
-        return await ctx.api.sendDocument(ctx.chat.id, new InputFile(body, file.original_name), { caption: file.original_name });
-      } catch (error) {
-        console.error("[object-storage-download]", { storageId: file.storage_id, message: error.message });
-        if (!file.telegram_file_id) throw error;
-      }
+      const body = await getObjectReadStream(file.storage_id, file.object_key);
+      return ctx.api.sendDocument(ctx.chat.id, new InputFile(body, file.original_name), { caption });
     }
     if (file.disk_path) {
-      return ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
-    }
-    if (file.telegram_file_id) {
-      return ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
+      return ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption });
     }
     throw new Error(`Stored file missing: ${file.original_name}`);
   }
@@ -424,13 +416,7 @@ export function createBot(token) {
     await ctx.reply("دستورات مدیریتی: /user، /premium، /unpremium، /revoke، /setdomain");
   });
 
-  bot.command("upload", async (ctx) => {
-    if (ctx.chat.type !== "private") return;
-    const token = await createUploadSession(ctx.from.id);
-    const base = await getPublicBaseUrl();
-    if (!base) return ctx.reply("دامنه عمومی Railway هنوز فعال نشده است.");
-    await ctx.reply(`📤 لینک آپلود یک‌بارمصرف (۳۰ دقیقه):\n${base}/upload/${token}`);
-  });
+  bot.command("upload", async (ctx) => ctx.reply("📤 برای آپلود، فایل را مستقیماً همین‌جا در تلگرام ارسال کنید. نیازی به سایت یا لینک مرورگری نیست."));
 
   bot.command("myfiles", async (ctx) => {
     const rows = await listUserFiles(ctx.from.id, 10);
@@ -624,7 +610,7 @@ export function createBot(token) {
         continue;
       }
       try {
-        const registered = await registerFile({ ownerTelegramId: ctx.from.id, originalName: file.displayName || file.originalName, mimeType: file.mimeType, sizeBytes: file.size, telegramFileId: file.telegramFileId, telegramFileUniqueId: file.telegramFileUniqueId, diskPath: file.diskPath, password });
+        const registered = await registerFile({ ownerTelegramId: ctx.from.id, originalName: file.displayName || file.originalName, mimeType: file.mimeType, sizeBytes: file.size, telegramFileId: file.telegramFileId, telegramFileUniqueId: file.telegramFileUniqueId, telegramFileType: file.telegramFileType, diskPath: file.diskPath, password });
         file.registered = { ...registered, originalName: file.displayName || file.originalName, size: file.size };
         results.push(file.registered);
       } catch (error) {
@@ -680,67 +666,31 @@ export function createBot(token) {
 
   bot.on(["message:document", "message:video", "message:audio", "message:photo"], async (ctx) => {
     if (ctx.chat.type !== "private") return ctx.reply("برای حفظ امنیت، فایل را در گفت‌وگوی خصوصی با ربات ارسال کنید.");
+    if (!(await isAdmin(ctx.from.id))) return ctx.reply("⛔ فقط مدیر ربات می‌تواند فایل آپلود کند.");
     const message = ctx.message;
+    const mediaType = message.document ? "document" : message.video ? "video" : message.audio ? "audio" : "photo";
     const media = message.document ?? message.video ?? message.audio ?? message.photo?.at(-1);
-    if (!media) return;
-    const size = Number(media.file_size ?? 0);
-    if (size > TELEGRAM_SEND_LIMIT) return ctx.reply(process.env.TELEGRAM_API_ROOT ? "❌ حجم فایل از سقف ۲ گیگابایتی ارسال در Local Bot API بیشتر است." : "❌ حجم فایل از سقف ۵۰ مگابایتی ارسال در Bot API استاندارد بیشتر است. برای فایل‌های بزرگ‌تر باید Local Bot API راه‌اندازی شود.");
-    if (!size || size > BOT_API_DOWNLOAD_LIMIT) {
-      const base = await getPublicBaseUrl();
-      if (!base) return ctx.reply("دامنه عمومی آپلود تنظیم نشده است. ابتدا دامنه Railway را فعال کنید.");
-      const token = await createUploadSession(ctx.from.id);
-      return ctx.reply(`برای این فایل از آپلود مرورگری استفاده کنید:\n${base}/upload/${token}\n\nاین لینک تا ۳۰ دقیقه معتبر است و فقط یک‌بار استفاده می‌شود. سقف هر فایل ۵ گیگابایت است.`);
+    if (!media?.file_id) return;
+    const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? `photo-${Date.now()}.jpg`;
+    const size = Number(media.file_size || 0);
+    let batch = pendingUploads.get(ctx.from.id);
+    if (batch && batch.stage !== "collecting") return ctx.reply("ابتدا فرایند مجموعه فعلی را تمام کنید؛ سپس مجموعه جدیدی بسازید.");
+    if (!batch) {
+      batch = { files: [], stage: "collecting" };
+      pendingUploads.set(ctx.from.id, batch);
     }
-
-    const status = await ctx.reply("⏳ در حال دریافت فایل از تلگرام...");
-    let diskPath;
-    let telegramFile;
-    try {
-      await fs.mkdir(path.join(STORAGE_DIR, "uploads"), { recursive: true });
-      telegramFile = await ctx.api.getFile(media.file_id);
-      if (!telegramFile.file_path) throw new Error("Telegram did not return file_path");
-      diskPath = path.join(STORAGE_DIR, "uploads", `${randomUUID()}.bin`);
-      if (path.isAbsolute(telegramFile.file_path)) {
-        // Local Bot API --local returns an absolute path. The bot must share
-        // access to the Local Bot API server's filesystem for this to work.
-        await fs.copyFile(telegramFile.file_path, diskPath);
-      } else {
-        const configuredFileBase = process.env.TELEGRAM_FILE_BASE_URL;
-        const fileBase = (configuredFileBase
-          ? configuredFileBase.replace(/\/$/, "")
-          : new URL(process.env.TELEGRAM_API_ROOT || "https://api.telegram.org").origin);
-        const response = await fetch(`${fileBase}/file/bot${token}/${telegramFile.file_path}`);
-        if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`);
-        await pipeline(response.body, createWriteStream(diskPath, { flags: "wx" }));
-      }
-      const originalName = message.document?.file_name ?? message.video?.file_name ?? message.audio?.file_name ?? `photo-${Date.now()}.jpg`;
-      let batch = pendingUploads.get(ctx.from.id);
-      if (batch && batch.stage !== "collecting") {
-        await fs.unlink(diskPath).catch(() => {});
-        diskPath = null;
-        return ctx.reply("ابتدا فرایند مجموعه فعلی را تمام کنید؛ سپس مجموعه جدیدی بسازید.");
-      }
-      if (!batch) {
-        batch = { files: [], stage: "collecting" };
-        pendingUploads.set(ctx.from.id, batch);
-      }
-      batch.files.push({ diskPath, originalName, mimeType: media.mime_type ?? null, size, telegramFileId: media.file_id, telegramFileUniqueId: media.file_unique_id });
-      diskPath = null;
-      const keyboard = new Keyboard().text("➕ افزودن فایل").text("✅ تأیید فایل‌ها").row().text("❌ لغو مجموعه").resized();
-      const names = batch.files.map((file, index) => `${index + 1}. ${file.originalName} — ${formatBytes(file.size)}`);
-      await ctx.reply(`✅ فایل به مجموعه اضافه شد.\n\n${names.join("\n")}\n\n📁 تعداد فایل‌ها: ${batch.files.length}\nفایل‌های بعدی را هم بفرستید؛ وقتی تمام شد تأیید کنید.`, { reply_markup: keyboard });
-      await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
-    } catch (error) {
-      if (diskPath) await fs.unlink(diskPath).catch(() => {});
-      console.error("[upload]", { message: error.message, code: error.code, stack: error.stack, filePath: telegramFile?.file_path, apiRootConfigured: Boolean(process.env.TELEGRAM_API_ROOT), fileBaseConfigured: Boolean(process.env.TELEGRAM_FILE_BASE_URL) });
-      const reason = error.code === "ENOENT"
-        ? "مسیر فایل برگشتی از Local Bot API در فضای فایل ربات در دسترس نیست."
-        : error.message?.includes("fetch failed")
-          ? "ارتباط با سرور فایل تلگرام برقرار نشد؛ آدرس API را بررسی کنید."
-          : "خطای داخلی هنگام دریافت یا ذخیره فایل رخ داد.";
-      await ctx.reply(`❌ دریافت فایل ناموفق بود.\\nعلت: ${reason}\\nجزئیات در لاگ Railway ثبت شد.`);
-      await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
-    }
+    batch.files.push({
+      diskPath: null,
+      originalName,
+      mimeType: media.mime_type ?? (mediaType === "photo" ? "image/jpeg" : null),
+      size,
+      telegramFileId: media.file_id,
+      telegramFileUniqueId: media.file_unique_id,
+      telegramFileType: mediaType
+    });
+    const keyboard = new Keyboard().text("➕ افزودن فایل").text("✅ تأیید فایل‌ها").row().text("❌ لغو مجموعه").resized();
+    const names = batch.files.map((file, index) => `${index + 1}. ${file.originalName} — ${formatBytes(file.size)}`);
+    await ctx.reply(`✅ فایل مستقیماً از تلگرام به مجموعه اضافه شد.\\n\\n${names.join("\\n")}\\n\\n📁 تعداد فایل‌ها: ${batch.files.length}\\nفایل‌های بعدی را هم بفرستید؛ وقتی تمام شد تأیید کنید.`, { reply_markup: keyboard });
   });
 
   bot.catch((error) => console.error("[telegram-bot]", error));
