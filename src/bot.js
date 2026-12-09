@@ -4,7 +4,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds } from "./services.js";
+import { createUploadSession, registerFile, listUserFiles, deleteUserFile, claimFirstAdmin, isAdmin, getAdminStats, getPublicBaseUrl, setPublicBaseUrl, getUserStats, revokeDownloadCode, isPremiumUser, setPremiumUser, removePremiumUser, setOwnedFileLimits, getJoinSettings, setJoinChannel, getOwnedFile, getAutoDeleteSeconds, setAutoDeleteSeconds, getDownloadCodeInfo, getDownloadRecord } from "./services.js";
 import { generateFilePassword } from "./security.js";
 import { runBackup } from "./backup.js";
 
@@ -13,6 +13,7 @@ const BOT_API_DOWNLOAD_LIMIT = process.env.TELEGRAM_API_ROOT ? 2000 * 1024 ** 2 
 const pendingUploads = new Map();
 const pendingJoinSetup = new Map();
 const filePicker = new Map();
+const pendingDownloadPasswords = new Map();
 
 function formatBytes(bytes) {
   const value = Number(bytes || 0);
@@ -43,14 +44,75 @@ export function createBot(token) {
     await ctx.reply(`🔒 برای استفاده از ربات ابتدا عضو کانال زیر شوید:\n${link || channel}\n\nپس از عضویت، دکمه «بررسی عضویت» را بزنید.`, { reply_markup: k });
   });
 
+  // Regular users may only enter through a valid download deep link or submit its password.
+  bot.use(async (ctx, next) => {
+    if (!ctx.from || await isAdmin(ctx.from.id)) return next();
+    const text = ctx.message?.text || "";
+    if (/^\\/start(?:\\s|$)/.test(text) || pendingDownloadPasswords.has(ctx.from.id)) return next();
+    if (ctx.callbackQuery) {
+      await ctx.answerCallbackQuery({ text: "برای دریافت فایل، لینک اختصاصی را باز کنید." }).catch(() => {});
+      return;
+    }
+    if (ctx.chat?.type === "private") {
+      await ctx.reply("برای دریافت فایل، فقط لینک اختصاصی دریافت را باز کنید.");
+    }
+  });
+
+  async function deliverDownload(ctx, code, password = null) {
+    const file = await getDownloadRecord(code, password);
+    if (!file) {
+      await ctx.reply(password ? "❌ رمز اشتباه است یا لینک دیگر معتبر نیست. دوباره رمز را ارسال کنید." : "❌ لینک نامعتبر، منقضی یا غیرفعال است.");
+      return false;
+    }
+    try {
+      let sentFile;
+      if (file.telegram_file_id) {
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, file.telegram_file_id, { caption: file.original_name });
+      } else if (file.disk_path) {
+        sentFile = await ctx.api.sendDocument(ctx.chat.id, new InputFile(file.disk_path, file.original_name), { caption: file.original_name });
+      } else {
+        await ctx.reply("❌ فایل در فضای ذخیره‌سازی پیدا نشد.");
+        return false;
+      }
+      if (!(await isAdmin(ctx.from.id))) {
+        const deleteAfter = await getAutoDeleteSeconds();
+        if (deleteAfter > 0) {
+          const timer = setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, sentFile.message_id).catch(() => {}), deleteAfter * 1000);
+          timer.unref?.();
+        }
+      }
+      await ctx.reply("✅ فایل برای شما ارسال شد.");
+      return true;
+    } catch (error) {
+      console.error("[deep-link-download]", error);
+      await ctx.reply("❌ ارسال فایل ناموفق بود. لطفاً بعداً دوباره تلاش کنید.");
+      return false;
+    }
+  }
+
   bot.command("start", async (ctx) => {
-    if (ctx.chat.type !== "private") return ctx.reply("برای امنیت، لطفاً ربات را در گفت‌وگوی خصوصی باز کنید.");
+    if (ctx.chat.type !== "private") return ctx.reply("برای دریافت فایل، ربات را در گفت‌وگوی خصوصی باز کنید.");
+    const payload = String(ctx.match || "").trim();
+    const match = payload.match(/^d_(\\d{8})$/);
+    if (match) {
+      const code = match[1];
+      const info = await getDownloadCodeInfo(code);
+      if (!info) return ctx.reply("❌ این لینک نامعتبر، منقضی یا غیرفعال است.");
+      if (info.requiresPassword) {
+        pendingDownloadPasswords.set(ctx.from.id, code);
+        return ctx.reply("🔐 این فایل رمز دارد. رمز دریافت را ارسال کنید.");
+      }
+      return deliverDownload(ctx, code);
+    }
+    if (!(await isAdmin(ctx.from.id))) {
+      return ctx.reply("👋 برای دریافت فایل، لینک اختصاصی دریافت را از فرستنده باز کنید.");
+    }
     const keyboard = new Keyboard()
       .text("📤 آپلود فایل").text("📁 فایل‌های من").row()
       .text("📊 آمار من").text("💎 حساب ویژه").row()
-      .text("⚙️ تنظیمات").text("💬 پشتیبانی");
-    if (await isAdmin(ctx.from.id)) keyboard.row().text("🛠 مدیریت ربات");
-    await ctx.reply("👋 به Max Uploader خوش آمدید.\n\nاز دکمه‌های پایین صفحه استفاده کنید یا فایل را همین‌جا ارسال کنید.", { reply_markup: keyboard.resized().persistent() });
+      .text("⚙️ تنظیمات").text("💬 پشتیبانی").row()
+      .text("🛠 مدیریت ربات");
+    await ctx.reply("👋 پنل مدیریت Max Uploader\n\nبرای آپلود فایل، آن را همین‌جا ارسال کنید.", { reply_markup: keyboard.resized().persistent() });
   });
 
   bot.callbackQuery("new_upload", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("فایل را مستقیماً در همین گفت‌وگوی تلگرام ارسال کنید."); });
@@ -443,10 +505,12 @@ export function createBot(token) {
     const pending = pendingUploads.get(ctx.from.id);
     if (!pending) return ctx.reply("فایل در انتظار تنظیم رمز پیدا نشد. دوباره فایل را ارسال کنید.");
     try {
-      await registerFile({ ownerTelegramId: ctx.from.id, originalName: pending.originalName, mimeType: pending.mimeType, sizeBytes: pending.size, telegramFileId: pending.telegramFileId, telegramFileUniqueId: pending.telegramFileUniqueId, diskPath: pending.diskPath, password });
+      const registered = await registerFile({ ownerTelegramId: ctx.from.id, originalName: pending.originalName, mimeType: pending.mimeType, sizeBytes: pending.size, telegramFileId: pending.telegramFileId, telegramFileUniqueId: pending.telegramFileUniqueId, diskPath: pending.diskPath, password });
       pendingUploads.delete(ctx.from.id);
-      const k = new Keyboard().text("📤 آپلود فایل").text("📁 فایل‌های من").row().text("🏠 منوی اصلی").resized().persistent();
-      await ctx.reply(`✅ فایل در ربات ذخیره شد\n\n📄 ${pending.originalName}\n📦 ${formatBytes(pending.size)}\n🔐 رمز: ${password || "بدون رمز"}\n\nبرای دریافت فایل از دکمه «📁 فایل‌های من» استفاده کنید.`, { reply_markup: k });
+      const username = ctx.me.username;
+      if (!username) throw new Error("Bot username is unavailable; cannot create Telegram deep link");
+      const downloadLink = `https://t.me/${username}?start=d_${registered.code}`;
+      await ctx.reply(`✅ فایل ذخیره شد و لینک دریافت آماده است.\n\n📄 نام فایل: ${pending.originalName}\n📦 حجم: ${formatBytes(pending.size)}\n🔢 کد دریافت: ${registered.code}\n🔐 رمز فایل: ${password || "بدون رمز"}\n\n🔗 لینک دریافت برای ارسال به کاربر:\n${downloadLink}\n\nکاربر با بازکردن لینک، فایل را مستقیماً از ربات دریافت می‌کند.`);
     } catch (error) {
       console.error("[register-upload]", error);
       await ctx.reply("❌ ثبت فایل ناموفق بود. فایل موقت در فضای ذخیره‌سازی باقی مانده؛ با مدیر تماس بگیرید.");
@@ -461,6 +525,12 @@ export function createBot(token) {
     await ctx.reply("رمز دلخواه را در یک پیام خصوصی بفرستید (حداقل ۴ و حداکثر ۱۲۸ نویسه).");
   });
   bot.on("message:text", async (ctx, next) => {
+    const downloadCode = pendingDownloadPasswords.get(ctx.from.id);
+    if (downloadCode) {
+      const completed = await deliverDownload(ctx, downloadCode, ctx.message.text);
+      if (completed) pendingDownloadPasswords.delete(ctx.from.id);
+      return;
+    }
     const pending = pendingUploads.get(ctx.from.id);
     if (!pending?.awaitingPassword) return next();
     const password = ctx.message.text;
